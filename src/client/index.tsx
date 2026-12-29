@@ -14,7 +14,8 @@ import { nanoid } from "nanoid";
 
 import type { ChatMessage } from "../shared";
 
-type RichChatMessage = ChatMessage & { timestamp?: string };
+type ReplyInfo = { user: string; text: string };
+type RichChatMessage = ChatMessage & { timestamp?: string; replyTo?: ReplyInfo };
 type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
 
@@ -74,6 +75,27 @@ async function decryptText(cipherText: string, secret: string): Promise<string> 
 	}
 }
 
+async function packEncryptedPayload(
+	text: string,
+	replyTo: ReplyInfo | null,
+	secret: string,
+): Promise<string> {
+	const payload = replyTo ? JSON.stringify({ t: text, r: replyTo }) : text;
+	return encryptText(payload, secret);
+}
+
+function unpackDecryptedPayload(plain: string): { text: string; replyTo?: ReplyInfo } {
+	if (plain.startsWith('{"t":')) {
+		try {
+			const parsed = JSON.parse(plain) as { t?: string; r?: ReplyInfo };
+			if (typeof parsed.t === "string") {
+				return { text: parsed.t, replyTo: parsed.r };
+			}
+		} catch {}
+	}
+	return { text: plain };
+}
+
 function formatNowDateTime(): string {
 	const now = new Date();
 	const y = now.getFullYear();
@@ -84,45 +106,44 @@ function formatNowDateTime(): string {
 	return `${y}/${m}/${d} ${hh}:${mm}`;
 }
 
-// チェックを入れないと絶対に閉じられない利用規約・プライバシーポリシー画面
 function TermsModal({ onAccept }: { onAccept: () => void }) {
 	const [checked, setChecked] = useState(false);
 
 	return (
-		<div style={{ position: "fixed", inset: 0, backgroundColor: "rgba(18, 24, 36, 0.85)", display: "flex", alignItems: "center", justifyContent: "center", padding: "16px", zIndex: 9999, fontFamily: "sans-serif" }}>
-			<div style={{ width: "100%", maxWidth: "460px", maxHeight: "85dvh", backgroundColor: "#fff", borderRadius: "16px", display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: "0 12px 35px rgba(0,0,0,0.5)" }}>
-				<div style={{ padding: "16px 18px", backgroundColor: "#273246", color: "#fff", fontWeight: "bold", fontSize: "16px" }}>
-					利用規約・プライバシーポリシーの確認
+		<div style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.88)", display: "flex", alignItems: "center", justifyContent: "center", padding: "16px", zIndex: 9999, fontFamily: "sans-serif" }}>
+			<div style={{ width: "100%", maxWidth: "460px", maxHeight: "85dvh", backgroundColor: "#181a20", border: "1px solid #333742", borderRadius: "16px", display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: "0 12px 35px rgba(0,0,0,0.7)", color: "#f5f5f5" }}>
+				<div style={{ padding: "16px 18px", backgroundColor: "#111317", borderBottom: "1px solid #2c303a", fontWeight: "bold", fontSize: "16px", color: "#ffffff" }}>
+					VaultChat 利用規約・プライバシーポリシー
 				</div>
-				<div style={{ padding: "16px 18px", overflowY: "auto", fontSize: "13px", lineHeight: "1.6", color: "#333", display: "flex", flexDirection: "column", gap: "12px" }}>
-					<div style={{ backgroundColor: "#eefaf2", border: "1px solid #bce8cb", padding: "10px 12px", borderRadius: "8px", fontSize: "12px", color: "#1d6b38" }}>
+				<div style={{ padding: "16px 18px", overflowY: "auto", fontSize: "13px", lineHeight: "1.6", color: "#d0d4dc", display: "flex", flexDirection: "column", gap: "12px" }}>
+					<div style={{ backgroundColor: "#242832", border: "1px solid #3a3f4d", padding: "10px 12px", borderRadius: "8px", fontSize: "12px", color: "#ffffff" }}>
 						本サービスを安全にご利用いただくため、以下の内容をよくお読みのうえ、同意のチェックを入れてください。
 					</div>
 					<div>
-						<div style={{ fontWeight: "bold", color: "#06c755", marginBottom: "4px" }}>【第1条：本サービスについて】</div>
-						<div>本チャットアプリは、利用者同士がリアルタイムにメッセージ交換を行うためのコミュニケーションツールです。</div>
+						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第1条：本サービスについて】</div>
+						<div>VaultChatは、利用者同士がリアルタイムにメッセージ交換を行うためのプライベートチャットツールです。</div>
 					</div>
 					<div>
-						<div style={{ fontWeight: "bold", color: "#06c755", marginBottom: "4px" }}>【第2条：プライバシーと暗号化】</div>
+						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第2条：プライバシーと暗号化】</div>
 						<div>1. パスワードは利用者の端末内で暗号化（ハッシュ化）された後に送信・保存されるため、運営者を含む第三者が元のパスワードを知ることはできません。</div>
 						<div>2. チャット内容はエンドツーエンド暗号化（E2EE）により保護されており、招待URLの暗号鍵を持たない運営者や第三者が会話内容を閲覧・復元することはできません。</div>
 						<div>3. ログイン状態やトーク履歴の一部は、利便性向上のため利用者の端末（ブラウザ）内に保存されます。</div>
 					</div>
 					<div>
-						<div style={{ fontWeight: "bold", color: "#06c755", marginBottom: "4px" }}>【第3条：禁止事項】</div>
+						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第3条：禁止事項】</div>
 						<div>利用者は以下の行為を行ってはなりません。</div>
 						<div>・他者への誹謗中傷、嫌がらせ、プライバシー侵害行為</div>
 						<div>・法令や公序良俗に違反する内容の送信</div>
 						<div>・他者へのなりすましや不正アクセス、サーバーに過度な負荷をかける行為</div>
 					</div>
 					<div>
-						<div style={{ fontWeight: "bold", color: "#06c755", marginBottom: "4px" }}>【第4条：免責事項】</div>
+						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第4条：免責事項】</div>
 						<div>1. 運営者は、本サービスのシステム障害、メンテナンス、または仕様変更によるデータ消失や利用不能について一切の責任を負いません。</div>
 						<div>2. パスワードや秘密部屋の暗号鍵付きURLを紛失した場合、暗号化の仕様上、運営者側での復旧はできません。</div>
 					</div>
 				</div>
-				<div style={{ padding: "14px 18px", borderTop: "1px solid #e5e5e5", backgroundColor: "#f8f9fa", display: "flex", flexDirection: "column", gap: "12px" }}>
-					<label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: "bold", color: "#222", cursor: "pointer", margin: 0 }}>
+				<div style={{ padding: "14px 18px", borderTop: "1px solid #2c303a", backgroundColor: "#111317", display: "flex", flexDirection: "column", gap: "12px" }}>
+					<label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: "bold", color: "#ffffff", cursor: "pointer", margin: 0 }}>
 						<input
 							type="checkbox"
 							checked={checked}
@@ -137,8 +158,8 @@ function TermsModal({ onAccept }: { onAccept: () => void }) {
 						onClick={onAccept}
 						style={{
 							width: "100%",
-							backgroundColor: checked ? "#06c755" : "#cccccc",
-							color: "#ffffff",
+							backgroundColor: checked ? "#ffffff" : "#2f333d",
+							color: checked ? "#111111" : "#777777",
 							border: "none",
 							borderRadius: "10px",
 							padding: "11px",
@@ -155,7 +176,6 @@ function TermsModal({ onAccept }: { onAccept: () => void }) {
 		</div>
 	);
 }
-
 function useAuth() {
 	const [user, setUser] = useState<UserAccount | null>(() => {
 		try {
@@ -268,7 +288,7 @@ function AuthScreen({
 	};
 
 	return (
-		<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100dvh", backgroundColor: "#273246", fontFamily: "sans-serif", padding: "16px" }}>
+		<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100dvh", backgroundColor: "#0f1115", fontFamily: "sans-serif", padding: "16px" }}>
 			{showTermsModal && (
 				<TermsModal
 					onAccept={() => {
@@ -278,67 +298,67 @@ function AuthScreen({
 				/>
 			)}
 
-			<div style={{ width: "100%", maxWidth: "380px", backgroundColor: "#ffffff", borderRadius: "16px", padding: "28px 24px", boxShadow: "0 10px 30px rgba(0,0,0,0.3)" }}>
-				<div style={{ textAlign: "center", fontWeight: "bold", fontSize: "22px", color: "#06c755", marginBottom: "6px" }}>
-					E2EE 暗号化チャット
+			<div style={{ width: "100%", maxWidth: "380px", backgroundColor: "#181a20", border: "1px solid #2c303a", borderRadius: "16px", padding: "28px 24px", boxShadow: "0 10px 30px rgba(0,0,0,0.6)" }}>
+				<div style={{ textAlign: "center", fontWeight: "bold", fontSize: "24px", color: "#ffffff", letterSpacing: "1px", marginBottom: "6px" }}>
+					VaultChat
 				</div>
-				<div style={{ textAlign: "center", fontSize: "13px", color: "#666", marginBottom: "20px" }}>
-					{isRegister ? "新しいアカウントを作成（完全暗号化）" : "アカウントにログイン"}
+				<div style={{ textAlign: "center", fontSize: "13px", color: "#9aa0ac", marginBottom: "20px" }}>
+					{isRegister ? "新規アカウント作成（E2EE完全暗号化）" : "アカウントにログイン"}
 				</div>
 
 				{error && (
-					<div style={{ backgroundColor: "#ffecec", color: "#d93025", padding: "10px", borderRadius: "8px", fontSize: "12px", marginBottom: "14px", textAlign: "center" }}>
+					<div style={{ backgroundColor: "#2d1a1e", border: "1px solid #6e2b35", color: "#ff8a96", padding: "10px", borderRadius: "8px", fontSize: "12px", marginBottom: "14px", textAlign: "center" }}>
 						{error}
 					</div>
 				)}
 
 				<form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
 					<div>
-						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>ログインID（半角英数字）</label>
+						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#d0d4dc" }}>ログインID（半角英数字）</label>
 						<input
 							type="text"
 							required
 							placeholder="例: taro123"
 							value={id}
 							onChange={(e) => setId(e.target.value)}
-							style={{ width: "100%", marginTop: "4px", marginBottom: 0, padding: "10px 12px", borderRadius: "8px", border: "1px solid #ccc", fontSize: "14px" }}
+							style={{ width: "100%", marginTop: "4px", marginBottom: 0, padding: "10px 12px", borderRadius: "8px", border: "1px solid #3a3f4d", backgroundColor: "#262932", color: "#ffffff", fontSize: "14px" }}
 						/>
 					</div>
 
 					<div>
-						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>パスワード</label>
+						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#d0d4dc" }}>パスワード</label>
 						<input
 							type="password"
 							required
 							placeholder="パスワードを入力"
 							value={password}
 							onChange={(e) => setPassword(e.target.value)}
-							style={{ width: "100%", marginTop: "4px", marginBottom: 0, padding: "10px 12px", borderRadius: "8px", border: "1px solid #ccc", fontSize: "14px" }}
+							style={{ width: "100%", marginTop: "4px", marginBottom: 0, padding: "10px 12px", borderRadius: "8px", border: "1px solid #3a3f4d", backgroundColor: "#262932", color: "#ffffff", fontSize: "14px" }}
 						/>
 					</div>
 
 					{isRegister && (
 						<>
 							<div>
-								<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>チャットで表示する名前</label>
+								<label style={{ fontSize: "12px", fontWeight: "bold", color: "#d0d4dc" }}>チャットで表示する名前</label>
 								<input
 									type="text"
 									required
 									placeholder="例: たろう"
 									value={nickname}
 									onChange={(e) => setNickname(e.target.value)}
-									style={{ width: "100%", marginTop: "4px", marginBottom: 0, padding: "10px 12px", borderRadius: "8px", border: "1px solid #ccc", fontSize: "14px" }}
+									style={{ width: "100%", marginTop: "4px", marginBottom: 0, padding: "10px 12px", borderRadius: "8px", border: "1px solid #3a3f4d", backgroundColor: "#262932", color: "#ffffff", fontSize: "14px" }}
 								/>
 							</div>
 
-							<div style={{ backgroundColor: "#f8f9fa", border: "1px solid #ddd", borderRadius: "8px", padding: "10px 12px", fontSize: "12px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-								<span style={{ color: hasAgreedTerms ? "#06c755" : "#555", fontWeight: "bold" }}>
-									{hasAgreedTerms ? "✅ 利用規約に同意済み" : "⚠️ 利用規約への同意が必要です"}
+							<div style={{ backgroundColor: "#22252e", border: "1px solid #353945", borderRadius: "8px", padding: "10px 12px", fontSize: "12px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+								<span style={{ color: hasAgreedTerms ? "#ffffff" : "#9aa0ac", fontWeight: "bold" }}>
+									{hasAgreedTerms ? "✓ 利用規約に同意済み" : "利用規約への同意が必要です"}
 								</span>
 								<button
 									type="button"
 									onClick={() => setShowTermsModal(true)}
-									style={{ backgroundColor: "#273246", color: "#fff", border: "none", borderRadius: "6px", padding: "4px 10px", fontSize: "11px", cursor: "pointer", margin: 0 }}
+									style={{ backgroundColor: "#ffffff", color: "#111111", border: "none", borderRadius: "6px", padding: "4px 10px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", margin: 0 }}
 								>
 									確認する
 								</button>
@@ -352,8 +372,8 @@ function AuthScreen({
 						style={{
 							marginTop: "6px",
 							marginBottom: 0,
-							backgroundColor: loading || (isRegister && !hasAgreedTerms) ? "#cccccc" : "#06c755",
-							color: "#fff",
+							backgroundColor: loading || (isRegister && !hasAgreedTerms) ? "#2f333d" : "#ffffff",
+							color: loading || (isRegister && !hasAgreedTerms) ? "#777777" : "#111111",
 							border: "none",
 							borderRadius: "8px",
 							padding: "12px",
@@ -380,7 +400,7 @@ function AuthScreen({
 							setError("");
 							setLoading(false);
 						}}
-						style={{ background: "none", border: "none", color: "#273246", textDecoration: "underline", fontSize: "13px", cursor: "pointer", margin: 0 }}
+						style={{ background: "none", border: "none", color: "#b0b6c2", textDecoration: "underline", fontSize: "13px", cursor: "pointer", margin: 0 }}
 					>
 						{isRegister ? "すでにアカウントをお持ちの方はこちら（ログイン）" : "初めての方はこちら（新規アカウント作成）"}
 					</button>
@@ -389,7 +409,6 @@ function AuthScreen({
 		</div>
 	);
 }
-
 function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => void }) {
 	const storageKey = `chat_room_history_${user.id}`;
 	const [rooms, setRooms] = useState<RoomItem[]>(() => {
@@ -400,12 +419,14 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		return DEFAULT_OPEN_CHATS;
 	});
 	const [messages, setMessages] = useState<RichChatMessage[]>([]);
+	const [replyingTo, setReplyingTo] = useState<ReplyInfo | null>(null);
 	const [copied, setCopied] = useState(false);
 	const [targetUserId, setTargetUserId] = useState("");
 	const { room } = useParams();
 	const location = useLocation();
 	const navigate = useNavigate();
 	const listContainerRef = useRef<HTMLDivElement>(null);
+	const inputRef = useRef<HTMLInputElement>(null);
 
 	const hashKey = new URLSearchParams(location.hash.replace(/^#/, "")).get("k");
 	const savedRoomObj = rooms.find((r) => r.id === room);
@@ -423,7 +444,8 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 	const decryptMessageItem = async (msg: RichChatMessage): Promise<RichChatMessage> => {
 		const plain = await decryptText(msg.content, roomSecret);
-		return { ...msg, content: plain };
+		const unpacked = unpackDecryptedPayload(plain);
+		return { ...msg, content: unpacked.text, replyTo: unpacked.replyTo };
 	};
 
 	const socket = usePartySocket({
@@ -467,6 +489,11 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				return;
 			}
 
+			if (data.type === "delete_msg") {
+				setMessages((prev) => prev.filter((m) => m.id !== data.id));
+				return;
+			}
+
 			if (data.type === "add") {
 				const dec = await decryptMessageItem(data as RichChatMessage);
 				setMessages((prev) => {
@@ -488,6 +515,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	useEffect(() => {
 		if (room) {
 			setMessages([]);
+			setReplyingTo(null);
 			setRooms((prev) => {
 				if (prev.some((r) => r.id === room)) return prev;
 				const isOpen = room.startsWith("open-");
@@ -510,6 +538,20 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			el.scrollTop = el.scrollHeight;
 		}
 	}, [messages]);
+
+	const handleUnsendMessage = (msgId: string) => {
+		if (!window.confirm("このメッセージの送信を取り消しますか？（全員の画面から削除されます）")) return;
+		setMessages((prev) => prev.filter((m) => m.id !== msgId));
+		socket.send(JSON.stringify({ type: "delete_msg", id: msgId }));
+	};
+
+	const handleSelectReply = (msg: RichChatMessage) => {
+		setReplyingTo({
+			user: msg.user,
+			text: msg.content.length > 40 ? msg.content.slice(0, 40) + "..." : msg.content,
+		});
+		inputRef.current?.focus();
+	};
 
 	const handleStartDirectChat = (e: React.FormEvent) => {
 		e.preventDefault();
@@ -603,36 +645,36 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	};
 
 	const mySenderLabel = `${user.nickname} (@${user.id})`;
-
 	return (
-		<div style={{ display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#7494c0", fontFamily: "sans-serif", boxShadow: "0 0 25px rgba(0,0,0,0.25)", overflow: "hidden" }}>
-			<div style={{ width: "280px", flexShrink: 0, backgroundColor: "#ffffff", borderRight: "1px solid #dcdcdc", display: "flex", flexDirection: "column", height: "100%" }}>
-				<div style={{ backgroundColor: "#273246", color: "#ffffff", padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+		<div style={{ display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#0f1115", fontFamily: "sans-serif", boxShadow: "0 0 30px rgba(0,0,0,0.8)", overflow: "hidden", color: "#f5f5f5" }}>
+			{/* 左側：サイドバー（ダークグレー＆ブラック） */}
+			<div style={{ width: "280px", flexShrink: 0, backgroundColor: "#181a20", borderRight: "1px solid #2c303a", display: "flex", flexDirection: "column", height: "100%" }}>
+				<div style={{ backgroundColor: "#111317", color: "#ffffff", padding: "12px 14px", borderBottom: "1px solid #2c303a", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
 					<div style={{ minWidth: 0 }}>
-						<div style={{ fontWeight: "bold", fontSize: "15px" }}>{user.nickname}</div>
-						<div style={{ fontSize: "11px", color: "#aab4c8" }}>ID: @{user.id}</div>
+						<div style={{ fontWeight: "bold", fontSize: "15px", color: "#ffffff" }}>{user.nickname}</div>
+						<div style={{ fontSize: "11px", color: "#8e94a0" }}>ID: @{user.id}</div>
 					</div>
 					<button
 						type="button"
 						onClick={onLogout}
-						style={{ backgroundColor: "#3b4a66", color: "#fff", border: "none", borderRadius: "8px", padding: "4px 8px", fontSize: "11px", cursor: "pointer", margin: 0 }}
+						style={{ backgroundColor: "#2a2e38", color: "#e0e0e0", border: "1px solid #3c414f", borderRadius: "8px", padding: "4px 8px", fontSize: "11px", cursor: "pointer", margin: 0 }}
 					>
 						ログアウト
 					</button>
 				</div>
 
-				<div style={{ padding: "10px", borderBottom: "1px solid #eee", backgroundColor: "#f8f9fa" }}>
+				<div style={{ padding: "10px", borderBottom: "1px solid #2c303a", backgroundColor: "#14161b" }}>
 					<form onSubmit={handleStartDirectChat} style={{ display: "flex", gap: "4px", marginBottom: "6px" }}>
 						<input
 							type="text"
 							placeholder="相手のログインIDを入力..."
 							value={targetUserId}
 							onChange={(e) => setTargetUserId(e.target.value)}
-							style={{ flex: 1, margin: 0, padding: "4px 8px", borderRadius: "6px", border: "1px solid #ccc", fontSize: "12px", height: "30px" }}
+							style={{ flex: 1, margin: 0, padding: "4px 8px", borderRadius: "6px", border: "1px solid #3a3f4d", backgroundColor: "#262932", color: "#ffffff", fontSize: "12px", height: "30px" }}
 						/>
 						<button
 							type="submit"
-							style={{ margin: 0, backgroundColor: "#06c755", color: "#fff", border: "none", borderRadius: "6px", padding: "0 10px", fontWeight: "bold", fontSize: "11px", cursor: "pointer", height: "30px" }}
+							style={{ margin: 0, backgroundColor: "#ffffff", color: "#111111", border: "none", borderRadius: "6px", padding: "0 10px", fontWeight: "bold", fontSize: "11px", cursor: "pointer", height: "30px" }}
 						>
 							トーク
 						</button>
@@ -640,7 +682,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					<button
 						type="button"
 						onClick={handleCreateSecretRoom}
-						style={{ width: "100%", margin: 0, backgroundColor: "#ffffff", color: "#273246", border: "1px solid #ccc", borderRadius: "6px", padding: "5px", fontWeight: "bold", fontSize: "11px", cursor: "pointer" }}
+						style={{ width: "100%", margin: 0, backgroundColor: "#262932", color: "#ffffff", border: "1px solid #3a3f4d", borderRadius: "6px", padding: "5px", fontWeight: "bold", fontSize: "11px", cursor: "pointer" }}
 					>
 						＋ 完全暗号化の秘密部屋を作る
 					</button>
@@ -654,17 +696,17 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 							<div
 								key={item.id}
 								onClick={() => navigate(targetPath)}
-								style={{ padding: "12px 14px", borderBottom: "1px solid #f0f0f0", backgroundColor: isSelected ? "#e8f3ff" : "#ffffff", cursor: "pointer", display: "flex", alignItems: "center", gap: "10px" }}
+								style={{ padding: "12px 14px", borderBottom: "1px solid #23262f", backgroundColor: isSelected ? "#2a2e39" : "#181a20", cursor: "pointer", display: "flex", alignItems: "center", gap: "10px" }}
 							>
-								<div style={{ width: "36px", height: "36px", borderRadius: "50%", backgroundColor: item.type === "open" ? "#06c755" : "#4a658a", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "14px", flexShrink: 0 }}>
+								<div style={{ width: "36px", height: "36px", borderRadius: "50%", backgroundColor: item.type === "open" ? "#ffffff" : "#2f333d", color: item.type === "open" ? "#111111" : "#ffffff", border: "1px solid #454a59", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "14px", flexShrink: 0 }}>
 									{item.type === "open" ? "#" : "🔒"}
 								</div>
 								<div style={{ minWidth: 0, flex: 1 }}>
-									<div style={{ fontWeight: "bold", fontSize: "13px", color: "#111", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+									<div style={{ fontWeight: "bold", fontSize: "13px", color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
 										{item.title}
 									</div>
-									<div style={{ fontSize: "11px", color: "#888" }}>
-										{item.type === "open" ? "E2EEオープンチャット" : "E2EE個人チャット"}
+									<div style={{ fontSize: "11px", color: "#8e94a0" }}>
+										{item.type === "open" ? "オープンチャット" : "プライベート部屋"}
 									</div>
 								</div>
 								{item.type === "private" && (
@@ -672,7 +714,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 										type="button"
 										onClick={(e) => handleDeleteRoom(e, item.id)}
 										title="トークを削除"
-										style={{ background: "none", border: "none", color: "#999", fontSize: "14px", cursor: "pointer", padding: "4px", margin: 0, flexShrink: 0 }}
+										style={{ background: "none", border: "none", color: "#8e94a0", fontSize: "15px", cursor: "pointer", padding: "4px", margin: 0, flexShrink: 0 }}
 									>
 										×
 									</button>
@@ -683,16 +725,17 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				</div>
 			</div>
 
-			<div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, backgroundColor: "#7494c0" }}>
-				<div style={{ backgroundColor: "#273246", color: "#ffffff", padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, borderLeft: "1px solid #3a4863", gap: "8px" }}>
+			{/* 右側：トーク画面（背景ブラック・相手の吹き出しグレー・自分の吹き出しホワイト） */}
+			<div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, backgroundColor: "#0f1115" }}>
+				<div style={{ backgroundColor: "#111317", color: "#ffffff", padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, borderBottom: "1px solid #2c303a", gap: "8px" }}>
 					<div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
-						<div style={{ fontWeight: "bold", fontSize: "15px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+						<div style={{ fontWeight: "bold", fontSize: "15px", color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
 							🔐 {displayRoomName}
 						</div>
 						<button
 							type="button"
 							onClick={handleRenameRoom}
-							style={{ backgroundColor: "transparent", color: "#ccc", border: "1px solid #556688", borderRadius: "8px", padding: "2px 8px", fontSize: "11px", cursor: "pointer", margin: 0, flexShrink: 0 }}
+							style={{ backgroundColor: "#242832", color: "#d0d4dc", border: "1px solid #3a3f4d", borderRadius: "8px", padding: "2px 8px", fontSize: "11px", cursor: "pointer", margin: 0, flexShrink: 0 }}
 						>
 							名前変更 ✏️
 						</button>
@@ -701,39 +744,98 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					<button
 						type="button"
 						onClick={copyInviteLink}
-						style={{ backgroundColor: copied ? "#06c755" : "#3b4a66", color: "#fff", border: "none", borderRadius: "12px", padding: "5px 12px", fontSize: "12px", cursor: "pointer", margin: 0, flexShrink: 0 }}
+						style={{ backgroundColor: copied ? "#ffffff" : "#262932", color: copied ? "#111111" : "#ffffff", border: "1px solid #3a3f4d", borderRadius: "12px", padding: "5px 12px", fontSize: "12px", fontWeight: "bold", cursor: "pointer", margin: 0, flexShrink: 0 }}
 					>
 						{copied ? "鍵付きURLをコピー！" : "招待URLをコピー"}
 					</button>
 				</div>
 
-				<div ref={listContainerRef} style={{ flex: 1, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
+				<div ref={listContainerRef} style={{ flex: 1, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "12px", backgroundColor: "#0f1115" }}>
 					{messages.map((message) => {
 						const isMe = message.user === mySenderLabel;
 						return (
 							<div key={message.id} style={{ display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start" }}>
 								{!isMe && (
-									<div style={{ fontSize: "11px", color: "#ffffff", marginBottom: "4px", marginLeft: "4px" }}>
+									<div style={{ fontSize: "11px", color: "#9aa0ac", marginBottom: "4px", marginLeft: "4px" }}>
 										{message.user}
 									</div>
 								)}
-								<div style={{ display: "flex", alignItems: "flex-end", gap: "6px", flexDirection: isMe ? "row-reverse" : "row", maxWidth: "85%" }}>
-									<div style={{ backgroundColor: isMe ? "#8de055" : "#ffffff", color: "#111111", padding: "10px 14px", borderRadius: "18px", borderTopRightRadius: isMe ? "4px" : "18px", borderTopLeftRadius: isMe ? "18px" : "4px", wordBreak: "break-word", fontSize: "15px", lineHeight: "1.4", boxShadow: "0 1px 2px rgba(0,0,0,0.1)" }}>
-										{message.content}
+								<div style={{ display: "flex", alignItems: "flex-end", gap: "6px", flexDirection: isMe ? "row-reverse" : "row", maxWidth: "88%" }}>
+									<div
+										style={{
+											backgroundColor: isMe ? "#ffffff" : "#262932",
+											color: isMe ? "#111111" : "#f5f5f5",
+											border: isMe ? "none" : "1px solid #353945",
+											padding: "10px 14px",
+											borderRadius: "18px",
+											borderTopRightRadius: isMe ? "4px" : "18px",
+											borderTopLeftRadius: isMe ? "18px" : "4px",
+											wordBreak: "break-word",
+											fontSize: "15px",
+											lineHeight: "1.4",
+										}}
+									>
+										{message.replyTo && (
+											<div style={{ backgroundColor: isMe ? "#eceef2" : "#1b1e24", borderLeft: isMe ? "3px solid #111111" : "3px solid #ffffff", padding: "4px 8px", borderRadius: "4px", marginBottom: "6px", fontSize: "11px", color: isMe ? "#333" : "#ccc" }}>
+												<div style={{ fontWeight: "bold" }}>↩ {message.replyTo.user}</div>
+												<div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "240px" }}>
+													{message.replyTo.text}
+												</div>
+											</div>
+										)}
+										<div>{message.content}</div>
 									</div>
-									{message.timestamp && (
-										<div style={{ fontSize: "10px", color: "#eef3fa", whiteSpace: "nowrap", flexShrink: 0 }}>
-											{message.timestamp}
+
+									<div style={{ display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start", gap: "2px", flexShrink: 0 }}>
+										<div style={{ display: "flex", gap: "4px" }}>
+											<button
+												type="button"
+												onClick={() => handleSelectReply(message)}
+												style={{ backgroundColor: "#262932", color: "#d0d4dc", border: "1px solid #3a3f4d", borderRadius: "6px", padding: "1px 6px", fontSize: "10px", cursor: "pointer", margin: 0 }}
+											>
+												返信
+											</button>
+											{isMe && (
+												<button
+													type="button"
+													onClick={() => handleUnsendMessage(message.id)}
+													style={{ backgroundColor: "#2d1a1e", color: "#ff8a96", border: "1px solid #5c2831", borderRadius: "6px", padding: "1px 6px", fontSize: "10px", cursor: "pointer", margin: 0 }}
+												>
+													取消
+												</button>
+											)}
 										</div>
-									)}
+										{message.timestamp && (
+											<div style={{ fontSize: "10px", color: "#7c828f", whiteSpace: "nowrap" }}>
+												{message.timestamp}
+											</div>
+										)}
+									</div>
 								</div>
 							</div>
 						);
 					})}
 				</div>
 
+				{replyingTo && (
+					<div style={{ backgroundColor: "#1d2028", borderTop: "1px solid #2c303a", padding: "6px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "#e0e0e0", flexShrink: 0 }}>
+						<div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+							<span style={{ fontWeight: "bold", color: "#ffffff" }}>↩ {replyingTo.user} に返信: </span>
+							<span style={{ color: "#9aa0ac" }}>{replyingTo.text}</span>
+						</div>
+						<button
+							type="button"
+							onClick={() => setReplyingTo(null)}
+							style={{ background: "none", border: "none", color: "#9aa0ac", fontWeight: "bold", fontSize: "14px", cursor: "pointer", padding: "0 4px", margin: 0 }}
+						>
+							×
+						</button>
+					</div>
+				)}
+
+				{/* 文字入力エリア（背景ブラック・入力枠グレー・文字ホワイト） */}
 				<form
-					style={{ backgroundColor: "#ffffff", padding: "10px 14px", display: "flex", alignItems: "center", gap: "8px", margin: 0, borderTop: "1px solid #ddd", flexShrink: 0 }}
+					style={{ backgroundColor: "#111317", padding: "10px 14px", display: "flex", alignItems: "center", gap: "8px", margin: 0, borderTop: "1px solid #2c303a", flexShrink: 0 }}
 					onSubmit={async (e) => {
 						e.preventDefault();
 						const input = e.currentTarget.elements.namedItem("content") as HTMLInputElement;
@@ -741,13 +843,16 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						if (!text) return;
 						input.value = "";
 
+						const currentReply = replyingTo;
+						setReplyingTo(null);
+
 						const id = nanoid(8);
 						const timestamp = formatNowDateTime();
-						const encryptedContent = await encryptText(text, roomSecret);
+						const encryptedContent = await packEncryptedPayload(text, currentReply, roomSecret);
 
 						setMessages((prev) => [
 							...prev,
-							{ id, content: text, user: mySenderLabel, role: "user", timestamp },
+							{ id, content: text, user: mySenderLabel, role: "user", timestamp, replyTo: currentReply || undefined },
 						]);
 
 						socket.send(
@@ -763,15 +868,16 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					}}
 				>
 					<input
+						ref={inputRef}
 						type="text"
 						name="content"
-						placeholder="暗号化メッセージを入力..."
+						placeholder={replyingTo ? `${replyingTo.user} への返信を入力...` : "メッセージを入力..."}
 						autoComplete="off"
-						style={{ flex: 1, margin: 0, borderRadius: "20px", backgroundColor: "#f2f3f5", border: "none", padding: "8px 16px", fontSize: "15px", height: "40px" }}
+						style={{ flex: 1, margin: 0, borderRadius: "20px", backgroundColor: "#262932", color: "#ffffff", border: "1px solid #3a3f4d", padding: "8px 16px", fontSize: "15px", height: "40px" }}
 					/>
 					<button
 						type="submit"
-						style={{ margin: 0, backgroundColor: "#06c755", color: "#ffffff", border: "none", borderRadius: "20px", padding: "0 18px", height: "40px", fontWeight: "bold", fontSize: "14px", cursor: "pointer", lineHeight: "40px" }}
+						style={{ margin: 0, backgroundColor: "#ffffff", color: "#111111", border: "none", borderRadius: "20px", padding: "0 18px", height: "40px", fontWeight: "bold", fontSize: "14px", cursor: "pointer", lineHeight: "40px" }}
 					>
 						送信
 					</button>
@@ -796,7 +902,6 @@ function AppWrapper() {
 
 	return (
 		<>
-			{/* すでにアカウント作成済みの人も、未同意なら必ず規約画面を表示 */}
 			{!hasAgreedTerms && <TermsModal onAccept={acceptTerms} />}
 			<BrowserRouter>
 				<Routes>
@@ -810,4 +915,3 @@ function AppWrapper() {
 }
 
 createRoot(document.getElementById("root")!).render(<AppWrapper />);
-
