@@ -420,6 +420,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	});
 	const [messages, setMessages] = useState<RichChatMessage[]>([]);
 	const [replyingTo, setReplyingTo] = useState<ReplyInfo | null>(null);
+	const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 	const [copied, setCopied] = useState(false);
 	const [targetUserId, setTargetUserId] = useState("");
 	const { room } = useParams();
@@ -516,6 +517,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		if (room) {
 			setMessages([]);
 			setReplyingTo(null);
+			setOpenMenuId(null);
 			setRooms((prev) => {
 				if (prev.some((r) => r.id === room)) return prev;
 				const isOpen = room.startsWith("open-");
@@ -540,12 +542,14 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	}, [messages]);
 
 	const handleUnsendMessage = (msgId: string) => {
+		setOpenMenuId(null);
 		if (!window.confirm("このメッセージの送信を取り消しますか？（全員の画面から削除されます）")) return;
 		setMessages((prev) => prev.filter((m) => m.id !== msgId));
 		socket.send(JSON.stringify({ type: "delete_msg", id: msgId }));
 	};
 
 	const handleSelectReply = (msg: RichChatMessage) => {
+		setOpenMenuId(null);
 		setReplyingTo({
 			user: msg.user,
 			text: msg.content.length > 40 ? msg.content.slice(0, 40) + "..." : msg.content,
@@ -646,8 +650,10 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 	const mySenderLabel = `${user.nickname} (@${user.id})`;
 	return (
-		<div style={{ display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#0f1115", fontFamily: "sans-serif", boxShadow: "0 0 30px rgba(0,0,0,0.8)", overflow: "hidden", color: "#f5f5f5" }}>
-			{/* 左側：サイドバー（ダークグレー＆ブラック） */}
+		<div
+			onClick={() => setOpenMenuId(null)}
+			style={{ display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#0f1115", fontFamily: "sans-serif", boxShadow: "0 0 30px rgba(0,0,0,0.8)", overflow: "hidden", color: "#f5f5f5" }}
+		>
 			<div style={{ width: "280px", flexShrink: 0, backgroundColor: "#181a20", borderRight: "1px solid #2c303a", display: "flex", flexDirection: "column", height: "100%" }}>
 				<div style={{ backgroundColor: "#111317", color: "#ffffff", padding: "12px 14px", borderBottom: "1px solid #2c303a", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
 					<div style={{ minWidth: 0 }}>
@@ -725,7 +731,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				</div>
 			</div>
 
-			{/* 右側：トーク画面（背景ブラック・相手の吹き出しグレー・自分の吹き出しホワイト） */}
 			<div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, backgroundColor: "#0f1115" }}>
 				<div style={{ backgroundColor: "#111317", color: "#ffffff", padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, borderBottom: "1px solid #2c303a", gap: "8px" }}>
 					<div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
@@ -753,6 +758,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				<div ref={listContainerRef} style={{ flex: 1, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "12px", backgroundColor: "#0f1115" }}>
 					{messages.map((message) => {
 						const isMe = message.user === mySenderLabel;
+						const isMenuOpen = openMenuId === message.id;
 						return (
 							<div key={message.id} style={{ display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start" }}>
 								{!isMe && (
@@ -786,25 +792,57 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 										<div>{message.content}</div>
 									</div>
 
-									<div style={{ display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start", gap: "2px", flexShrink: 0 }}>
-										<div style={{ display: "flex", gap: "4px" }}>
-											<button
-												type="button"
-												onClick={() => handleSelectReply(message)}
-												style={{ backgroundColor: "#262932", color: "#d0d4dc", border: "1px solid #3a3f4d", borderRadius: "6px", padding: "1px 6px", fontSize: "10px", cursor: "pointer", margin: 0 }}
+									<div style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start", gap: "2px", flexShrink: 0 }}>
+										<button
+											type="button"
+											onClick={(e) => {
+												e.stopPropagation();
+												setOpenMenuId(isMenuOpen ? null : message.id);
+											}}
+											title="メニュー"
+											style={{ backgroundColor: "transparent", color: "#9aa0ac", border: "none", borderRadius: "6px", padding: "2px 6px", fontSize: "15px", fontWeight: "bold", cursor: "pointer", margin: 0, lineHeight: "1" }}
+										>
+											⋮
+										</button>
+
+										{isMenuOpen && (
+											<div
+												onClick={(e) => e.stopPropagation()}
+												style={{
+													position: "absolute",
+													bottom: "24px",
+													[isMe ? "right" : "left"]: 0,
+													backgroundColor: "#1f222a",
+													border: "1px solid #3c414f",
+													borderRadius: "10px",
+													padding: "4px",
+													boxShadow: "0 6px 18px rgba(0,0,0,0.7)",
+													zIndex: 50,
+													minWidth: "115px",
+													display: "flex",
+													flexDirection: "column",
+													gap: "2px",
+												}}
 											>
-												返信
-											</button>
-											{isMe && (
 												<button
 													type="button"
-													onClick={() => handleUnsendMessage(message.id)}
-													style={{ backgroundColor: "#2d1a1e", color: "#ff8a96", border: "1px solid #5c2831", borderRadius: "6px", padding: "1px 6px", fontSize: "10px", cursor: "pointer", margin: 0 }}
+													onClick={() => handleSelectReply(message)}
+													style={{ background: "none", border: "none", color: "#ffffff", textAlign: "left", padding: "6px 10px", fontSize: "12px", borderRadius: "6px", cursor: "pointer", margin: 0, whiteSpace: "nowrap" }}
 												>
-													取消
+													↩ 返信する
 												</button>
-											)}
-										</div>
+												{isMe && (
+													<button
+														type="button"
+														onClick={() => handleUnsendMessage(message.id)}
+														style={{ background: "none", border: "none", color: "#ff8a96", textAlign: "left", padding: "6px 10px", fontSize: "12px", borderRadius: "6px", cursor: "pointer", margin: 0, whiteSpace: "nowrap" }}
+													>
+														🗑️ 削除（取消）
+													</button>
+												)}
+											</div>
+										)}
+
 										{message.timestamp && (
 											<div style={{ fontSize: "10px", color: "#7c828f", whiteSpace: "nowrap" }}>
 												{message.timestamp}
@@ -816,7 +854,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						);
 					})}
 				</div>
-
 				{replyingTo && (
 					<div style={{ backgroundColor: "#1d2028", borderTop: "1px solid #2c303a", padding: "6px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "#e0e0e0", flexShrink: 0 }}>
 						<div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -833,7 +870,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					</div>
 				)}
 
-				{/* 文字入力エリア（背景ブラック・入力枠グレー・文字ホワイト） */}
 				<form
 					style={{ backgroundColor: "#111317", padding: "10px 14px", display: "flex", alignItems: "center", gap: "8px", margin: 0, borderTop: "1px solid #2c303a", flexShrink: 0 }}
 					onSubmit={async (e) => {
