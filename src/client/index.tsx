@@ -458,7 +458,6 @@ function AuthScreen({
 	);
 }
 function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => void }) {
-	const storageKey = `chat_room_history_${user.id}`;
 	const storageKey = `chat_room_history_v3_${user.id}`;
 	const deletedKey = `chat_deleted_rooms_${user.id}`;
 
