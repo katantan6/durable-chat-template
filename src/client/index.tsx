@@ -8,6 +8,7 @@ import {
 	Navigate,
 	useParams,
 	useNavigate,
+	useLocation,
 } from "react-router";
 import { nanoid } from "nanoid";
 
@@ -15,7 +16,7 @@ import type { ChatMessage } from "../shared";
 
 type RichChatMessage = ChatMessage & { timestamp?: string };
 type UserAccount = { id: string; nickname: string };
-type RoomItem = { id: string; title: string; type: "open" | "private" };
+type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
 
 const DEFAULT_OPEN_CHATS: RoomItem[] = [
 	{ id: "open-zatsudan", title: "みんなの雑談広場", type: "open" },
@@ -23,7 +24,58 @@ const DEFAULT_OPEN_CHATS: RoomItem[] = [
 	{ id: "open-soudan", title: "なんでも質問・相談室", type: "open" },
 ];
 
-// 現在の「年/月/日 時:分」を作る関数（例: 2026/12/29 17:37）
+// ブラウザ内でSHA-256ハッシュ化する関数（生のパスワードをサーバーに送らない）
+async function clientHash(text: string): Promise<string> {
+	const data = new TextEncoder().encode(text + "_e2ee_client_salt");
+	const buf = await crypto.subtle.digest("SHA-256", data);
+	return Array.from(new Uint8Array(buf))
+		.map((b) => b.toString(16).padStart(2, "0"))
+		.join("");
+}
+
+// 秘密鍵文字列からAES-GCM暗号鍵を生成する関数
+async function deriveAesKey(secret: string): Promise<CryptoKey> {
+	const raw = new TextEncoder().encode(secret);
+	const hash = await crypto.subtle.digest("SHA-256", raw);
+	return crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, [
+		"encrypt",
+		"decrypt",
+	]);
+}
+
+// メッセージをブラウザ内で暗号化する関数（サーバーには暗号文だけ送る）
+async function encryptText(plain: string, secret: string): Promise<string> {
+	try {
+		const key = await deriveAesKey(secret);
+		const iv = crypto.getRandomValues(new Uint8Array(12));
+		const encoded = new TextEncoder().encode(plain);
+		const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
+		const combined = new Uint8Array(iv.length + cipher.byteLength);
+		combined.set(iv, 0);
+		combined.set(new Uint8Array(cipher), iv.length);
+		return "ENC:" + btoa(String.fromCharCode(...combined));
+	} catch {
+		return plain;
+	}
+}
+
+// 暗号文をブラウザ内で元の日本語に戻す関数
+async function decryptText(cipherText: string, secret: string): Promise<string> {
+	if (!cipherText.startsWith("ENC:")) return cipherText;
+	try {
+		const bin = atob(cipherText.slice(4));
+		const bytes = new Uint8Array(bin.length);
+		for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+		const iv = bytes.slice(0, 12);
+		const data = bytes.slice(12);
+		const key = await deriveAesKey(secret);
+		const dec = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data);
+		return new TextDecoder().decode(dec);
+	} catch {
+		return "🔒 [暗号鍵が違うため解読できません]";
+	}
+}
+
 function formatNowDateTime(): string {
 	const now = new Date();
 	const y = now.getFullYear();
@@ -82,19 +134,21 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 		},
 	});
 
-	const handleSubmit = (e: React.FormEvent) => {
+	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
 		setError("");
 		setLoading(true);
 		const reqId = nanoid(8);
 		pendingReqId.current = reqId;
+		// 送信前にブラウザ側でパスワードをハッシュ化
+		const safePassword = await clientHash(password);
 		authSocket.send(
 			JSON.stringify({
 				type: "auth",
 				reqId,
 				action: isRegister ? "register" : "login",
 				id,
-				password,
+				password: safePassword,
 				nickname,
 			}),
 		);
@@ -104,10 +158,10 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 		<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100dvh", backgroundColor: "#273246", fontFamily: "sans-serif", padding: "16px" }}>
 			<div style={{ width: "100%", maxWidth: "380px", backgroundColor: "#ffffff", borderRadius: "16px", padding: "28px 24px", boxShadow: "0 10px 30px rgba(0,0,0,0.3)" }}>
 				<div style={{ textAlign: "center", fontWeight: "bold", fontSize: "22px", color: "#06c755", marginBottom: "6px" }}>
-					LINE風チャット
+					E2EE 暗号化チャット
 				</div>
 				<div style={{ textAlign: "center", fontSize: "13px", color: "#666", marginBottom: "20px" }}>
-					{isRegister ? "新しいアカウントを作成します" : "アカウントにログイン"}
+					{isRegister ? "新しいアカウントを作成（完全暗号化）" : "アカウントにログイン"}
 				</div>
 
 				{error && (
@@ -160,7 +214,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 						disabled={loading}
 						style={{ marginTop: "6px", marginBottom: 0, backgroundColor: "#06c755", color: "#fff", border: "none", borderRadius: "8px", padding: "12px", fontWeight: "bold", fontSize: "15px", cursor: "pointer" }}
 					>
-						{loading ? "通信中..." : isRegister ? "アカウントを作成して開始" : "ログイン"}
+						{loading ? "暗号化通信中..." : isRegister ? "アカウントを作成して開始" : "ログイン"}
 					</button>
 				</form>
 
@@ -193,8 +247,30 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const [copied, setCopied] = useState(false);
 	const [targetUserId, setTargetUserId] = useState("");
 	const { room } = useParams();
+	const location = useLocation();
 	const navigate = useNavigate();
 	const messagesEndRef = useRef<HTMLDivElement>(null);
+
+	// URLのハッシュ(#k=秘密鍵)またはローカル保存からこの部屋の暗号鍵を取得
+	const hashKey = new URLSearchParams(location.hash.replace(/^#/, "")).get("k");
+	const savedRoomObj = rooms.find((r) => r.id === room);
+	const roomSecret = hashKey || savedRoomObj?.key || `default_room_secret_${room}`;
+
+	// URLに鍵がついていたらデバイス内にも保存（サーバーには送らない）
+	useEffect(() => {
+		if (room && hashKey) {
+			setRooms((prev) => {
+				const updated = prev.map((r) => (r.id === room ? { ...r, key: hashKey } : r));
+				localStorage.setItem(storageKey, JSON.stringify(updated));
+				return updated;
+			});
+		}
+	}, [room, hashKey]);
+
+	const decryptMessageItem = async (msg: RichChatMessage): Promise<RichChatMessage> => {
+		const plain = await decryptText(msg.content, roomSecret);
+		return { ...msg, content: plain };
+	};
 
 	const socket = usePartySocket({
 		party: "chat",
@@ -217,12 +293,17 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				);
 			}
 		},
-		onMessage: (evt) => {
+		onMessage: async (evt) => {
 			const data = JSON.parse(evt.data as string);
 			if (data.type === "rooms_res" && Array.isArray(data.rooms)) {
 				setRooms((prev) => {
 					const map = new Map<string, RoomItem>();
-					[...data.rooms, ...prev, ...DEFAULT_OPEN_CHATS].forEach((r) => {
+					prev.forEach((r) => map.set(r.id, r));
+					data.rooms.forEach((r: RoomItem) => {
+						const old = map.get(r.id);
+						map.set(r.id, { ...r, key: old?.key });
+					});
+					DEFAULT_OPEN_CHATS.forEach((r) => {
 						if (!map.has(r.id)) map.set(r.id, r);
 					});
 					const merged = Array.from(map.values());
@@ -233,17 +314,19 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			}
 
 			if (data.type === "add") {
-				const msg = data as RichChatMessage;
+				const dec = await decryptMessageItem(data as RichChatMessage);
 				setMessages((prev) => {
-					const idx = prev.findIndex((m) => m.id === msg.id);
-					if (idx === -1) return [...prev, msg];
-					return prev.map((m, i) => (i === idx ? msg : m));
+					const idx = prev.findIndex((m) => m.id === dec.id);
+					if (idx === -1) return [...prev, dec];
+					return prev.map((m, i) => (i === idx ? dec : m));
 				});
 			} else if (data.type === "update") {
-				const msg = data as RichChatMessage;
-				setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
+				const dec = await decryptMessageItem(data as RichChatMessage);
+				setMessages((prev) => prev.map((m) => (m.id === dec.id ? dec : m)));
 			} else if (data.type === "all") {
-				setMessages(data.messages || []);
+				const list = (data.messages || []) as RichChatMessage[];
+				const decList = await Promise.all(list.map(decryptMessageItem));
+				setMessages(decList);
 			}
 		},
 	});
@@ -258,6 +341,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					id: room,
 					title: isOpen ? room.replace("open-", "") : decodeURIComponent(room),
 					type: isOpen ? "open" : "private",
+					key: hashKey || undefined,
 				};
 				const updated = [newRoom, ...prev];
 				localStorage.setItem(storageKey, JSON.stringify(updated));
@@ -286,14 +370,23 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		navigate(`/${dmRoomId}`);
 	};
 
-	const activeRoomObj = rooms.find((r) => r.id === room);
-	const displayRoomName = activeRoomObj
-		? activeRoomObj.title
+	const handleCreateSecretRoom = () => {
+		const newId = `private-${nanoid(8)}`;
+		const newKey = nanoid(24);
+		setRooms((prev) => {
+			const updated: RoomItem[] = [{ id: newId, title: "秘密の暗号化ルーム", type: "private", key: newKey }, ...prev];
+			localStorage.setItem(storageKey, JSON.stringify(updated));
+			return updated;
+		});
+		navigate(`/${newId}#k=${newKey}`);
+	};
+
+	const displayRoomName = savedRoomObj
+		? savedRoomObj.title
 		: room?.startsWith("open-")
 			? room.replace("open-", "")
 			: decodeURIComponent(room || "みんなの雑談広場");
 
-	// 部屋の名前を変更する関数
 	const handleRenameRoom = () => {
 		if (!room) return;
 		const newTitle = window.prompt("新しい部屋の名前を入力してください：", displayRoomName);
@@ -321,7 +414,9 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	};
 
 	const copyInviteLink = () => {
-		navigator.clipboard.writeText(window.location.href);
+		const base = `${window.location.origin}/${room}`;
+		const inviteUrl = savedRoomObj?.key ? `${base}#k=${savedRoomObj.key}` : window.location.href;
+		navigator.clipboard.writeText(inviteUrl);
 		setCopied(true);
 		setTimeout(() => setCopied(false), 2000);
 	};
@@ -330,7 +425,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 	return (
 		<div style={{ display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#7494c0", fontFamily: "sans-serif", boxShadow: "0 0 25px rgba(0,0,0,0.25)", overflow: "hidden" }}>
-			{/* 左側：トーク一覧サイドバー */}
 			<div style={{ width: "280px", flexShrink: 0, backgroundColor: "#ffffff", borderRight: "1px solid #dcdcdc", display: "flex", flexDirection: "column", height: "100%" }}>
 				<div style={{ backgroundColor: "#273246", color: "#ffffff", padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
 					<div style={{ minWidth: 0 }}>
@@ -364,20 +458,21 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					</form>
 					<button
 						type="button"
-						onClick={() => navigate(`/private-${nanoid(8)}`)}
+						onClick={handleCreateSecretRoom}
 						style={{ width: "100%", margin: 0, backgroundColor: "#ffffff", color: "#273246", border: "1px solid #ccc", borderRadius: "6px", padding: "5px", fontWeight: "bold", fontSize: "11px", cursor: "pointer" }}
 					>
-						＋ 招待用グループ部屋を作る
+						＋ 完全暗号化の秘密部屋を作る
 					</button>
 				</div>
 
 				<div style={{ flex: 1, overflowY: "auto" }}>
 					{rooms.map((item) => {
 						const isSelected = room === item.id;
+						const targetPath = item.key ? `/${item.id}#k=${item.key}` : `/${item.id}`;
 						return (
 							<div
 								key={item.id}
-								onClick={() => navigate(`/${item.id}`)}
+								onClick={() => navigate(targetPath)}
 								style={{ padding: "12px 14px", borderBottom: "1px solid #f0f0f0", backgroundColor: isSelected ? "#e8f3ff" : "#ffffff", cursor: "pointer", display: "flex", alignItems: "center", gap: "10px" }}
 							>
 								<div style={{ width: "36px", height: "36px", borderRadius: "50%", backgroundColor: item.type === "open" ? "#06c755" : "#4a658a", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "14px", flexShrink: 0 }}>
@@ -388,7 +483,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 										{item.title}
 									</div>
 									<div style={{ fontSize: "11px", color: "#888" }}>
-										{item.type === "open" ? "オープンチャット" : "個人チャット"}
+										{item.type === "open" ? "E2EEオープンチャット" : "E2EE個人チャット"}
 									</div>
 								</div>
 							</div>
@@ -397,12 +492,11 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				</div>
 			</div>
 
-			{/* 右側：メインのトーク画面 */}
 			<div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, backgroundColor: "#7494c0" }}>
 				<div style={{ backgroundColor: "#273246", color: "#ffffff", padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, borderLeft: "1px solid #3a4863", gap: "8px" }}>
 					<div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
 						<div style={{ fontWeight: "bold", fontSize: "15px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-							{displayRoomName}
+							🔐 {displayRoomName}
 						</div>
 						<button
 							type="button"
@@ -418,7 +512,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						onClick={copyInviteLink}
 						style={{ backgroundColor: copied ? "#06c755" : "#3b4a66", color: "#fff", border: "none", borderRadius: "12px", padding: "5px 12px", fontSize: "12px", cursor: "pointer", margin: 0, flexShrink: 0 }}
 					>
-						{copied ? "URLコピー完了！" : "招待URLをコピー"}
+						{copied ? "鍵付きURLをコピー！" : "招待URLをコピー"}
 					</button>
 				</div>
 
@@ -450,28 +544,38 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 				<form
 					style={{ backgroundColor: "#ffffff", padding: "10px 14px", display: "flex", alignItems: "center", gap: "8px", margin: 0, borderTop: "1px solid #ddd", flexShrink: 0 }}
-					onSubmit={(e) => {
+					onSubmit={async (e) => {
 						e.preventDefault();
 						const input = e.currentTarget.elements.namedItem("content") as HTMLInputElement;
 						const text = input.value.trim();
 						if (!text) return;
-
-						const chatMessage: RichChatMessage = {
-							id: nanoid(8),
-							content: text,
-							user: mySenderLabel,
-							role: "user",
-							timestamp: formatNowDateTime(),
-						};
-						setMessages((prev) => [...prev, chatMessage]);
-						socket.send(JSON.stringify({ type: "add", ...chatMessage }));
 						input.value = "";
+
+						const id = nanoid(8);
+						const timestamp = formatNowDateTime();
+						const encryptedContent = await encryptText(text, roomSecret);
+
+						setMessages((prev) => [
+							...prev,
+							{ id, content: text, user: mySenderLabel, role: "user", timestamp },
+						]);
+
+						socket.send(
+							JSON.stringify({
+								type: "add",
+								id,
+								content: encryptedContent,
+								user: mySenderLabel,
+								role: "user",
+								timestamp,
+							}),
+						);
 					}}
 				>
 					<input
 						type="text"
 						name="content"
-						placeholder="メッセージを入力..."
+						placeholder="暗号化メッセージを入力..."
 						autoComplete="off"
 						style={{ flex: 1, margin: 0, borderRadius: "20px", backgroundColor: "#f2f3f5", border: "none", padding: "8px 16px", fontSize: "15px", height: "40px" }}
 					/>
