@@ -253,7 +253,6 @@ function useAuth() {
 
 	return { user, loginUser, logoutUser, hasAgreedTerms, acceptTerms };
 }
-
 function AuthScreen({
 	onLogin,
 	hasAgreedTerms,
@@ -454,3 +453,656 @@ function AuthScreen({
 		</div>
 	);
 }
+function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => void }) {
+	const storageKey = `chat_room_history_${user.id}`;
+	const [rooms, setRooms] = useState<RoomItem[]>(() => {
+		try {
+			const saved = localStorage.getItem(storageKey);
+			if (saved) return JSON.parse(saved);
+		} catch {}
+		return DEFAULT_OPEN_CHATS;
+	});
+	const [messages, setMessages] = useState<RichChatMessage[]>([]);
+	const [replyingTo, setReplyingTo] = useState<ReplyInfo | null>(null);
+	const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+	const [sendingImg, setSendingImg] = useState(false);
+	const [copied, setCopied] = useState(false);
+	const [targetUserId, setTargetUserId] = useState("");
+	const [isCompact, setIsCompact] = useState<boolean>(() => window.innerWidth < 768);
+	const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+	const { room } = useParams();
+	const location = useLocation();
+	const navigate = useNavigate();
+	const listContainerRef = useRef<HTMLDivElement>(null);
+	const inputRef = useRef<HTMLInputElement>(null);
+	const fileInputRef = useRef<HTMLInputElement>(null);
+
+	useEffect(() => {
+		const onResize = () => {
+			const compact = window.innerWidth < 768;
+			setIsCompact(compact);
+			if (!compact) setMobileDrawerOpen(false);
+		};
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
+
+	const hashKey = new URLSearchParams(location.hash.replace(/^#/, "")).get("k");
+	const savedRoomObj = rooms.find((r) => r.id === room);
+	const roomSecret = hashKey || savedRoomObj?.key || `default_room_secret_${room}`;
+
+	useEffect(() => {
+		if (room && hashKey) {
+			setRooms((prev) => {
+				const updated = prev.map((r) => (r.id === room ? { ...r, key: hashKey } : r));
+				localStorage.setItem(storageKey, JSON.stringify(updated));
+				return updated;
+			});
+		}
+	}, [room, hashKey]);
+
+	useEffect(() => {
+		const timer = setInterval(() => {
+			const now = Date.now();
+			setMessages((prev) => {
+				const filtered = prev.filter((m) => !m.expiresAt || m.expiresAt > now);
+				return filtered.length !== prev.length ? filtered : prev;
+			});
+		}, 20000);
+		return () => clearInterval(timer);
+	}, []);
+
+	const decryptMessageItem = async (msg: RichChatMessage): Promise<RichChatMessage> => {
+		const plain = await decryptText(msg.content, roomSecret);
+		const unpacked = unpackDecryptedPayload(plain);
+		return {
+			...msg,
+			content: unpacked.text,
+			replyTo: unpacked.replyTo,
+			imageUrl: unpacked.imageUrl,
+		};
+	};
+
+	const socket = usePartySocket({
+		party: "chat",
+		room: room || "open-zatsudan-v2",
+		onOpen: () => {
+			if (room) {
+				const isOpen = room.startsWith("open-");
+				const existing = rooms.find((r) => r.id === room);
+				const defaultObj = DEFAULT_OPEN_CHATS.find((d) => d.id === room);
+				const title = existing?.title || defaultObj?.title || (isOpen ? room.replace("open-", "") : decodeURIComponent(room));
+				socket.send(
+					JSON.stringify({
+						type: "sync_rooms",
+						action: "add",
+						userId: user.id,
+						roomId: room,
+						title,
+						roomType: isOpen ? "open" : "private",
+					}),
+				);
+			}
+		},
+		onMessage: async (evt) => {
+			const data = JSON.parse(evt.data as string);
+			if (data.type === "rooms_res" && Array.isArray(data.rooms)) {
+				setRooms((prev) => {
+					const map = new Map<string, RoomItem>();
+					prev.forEach((r) => map.set(r.id, r));
+					data.rooms.forEach((r: RoomItem) => {
+						const old = map.get(r.id);
+						map.set(r.id, { ...r, key: old?.key });
+					});
+					DEFAULT_OPEN_CHATS.forEach((r) => {
+						if (!map.has(r.id)) map.set(r.id, r);
+					});
+					const merged = Array.from(map.values());
+					localStorage.setItem(storageKey, JSON.stringify(merged));
+					return merged;
+				});
+				return;
+			}
+
+			if (data.type === "delete_msg") {
+				setMessages((prev) => prev.filter((m) => m.id !== data.id));
+				return;
+			}
+
+			if (data.type === "add") {
+				const dec = await decryptMessageItem(data as RichChatMessage);
+				if (dec.expiresAt && dec.expiresAt <= Date.now()) return;
+				setMessages((prev) => {
+					const idx = prev.findIndex((m) => m.id === dec.id);
+					if (idx === -1) return [...prev, dec];
+					return prev.map((m, i) => (i === idx ? dec : m));
+				});
+			} else if (data.type === "update") {
+				const dec = await decryptMessageItem(data as RichChatMessage);
+				setMessages((prev) => prev.map((m) => (m.id === dec.id ? dec : m)));
+			} else if (data.type === "all") {
+				const now = Date.now();
+				const list = ((data.messages || []) as RichChatMessage[]).filter(
+					(m) => !m.expiresAt || m.expiresAt > now,
+				);
+				const decList = await Promise.all(list.map(decryptMessageItem));
+				setMessages(decList);
+			}
+		},
+	});
+	useEffect(() => {
+		if (room) {
+			setMessages([]);
+			setReplyingTo(null);
+			setOpenMenuId(null);
+			setMobileDrawerOpen(false);
+			setRooms((prev) => {
+				if (prev.some((r) => r.id === room)) return prev;
+				const isOpen = room.startsWith("open-");
+				const newRoom: RoomItem = {
+					id: room,
+					title: isOpen ? room.replace("open-", "") : decodeURIComponent(room),
+					type: isOpen ? "open" : "private",
+					key: hashKey || undefined,
+				};
+				const updated = [newRoom, ...prev];
+				localStorage.setItem(storageKey, JSON.stringify(updated));
+				return updated;
+			});
+		}
+	}, [room]);
+
+	useLayoutEffect(() => {
+		const el = listContainerRef.current;
+		if (el) {
+			el.scrollTop = el.scrollHeight;
+		}
+	}, [messages]);
+
+	const mySenderLabel = `${user.nickname} (@${user.id})`;
+
+	const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+		const file = e.target.files?.[0];
+		e.target.value = "";
+		if (!file) return;
+
+		setSendingImg(true);
+		try {
+			const compressedDataUrl = await compressImageFile(file);
+			const id = nanoid(8);
+			const timestamp = formatNowDateTime();
+			const expiresAt = Date.now() + TWO_HOURS_MS;
+			const currentReply = replyingTo;
+			setReplyingTo(null);
+
+			const encryptedContent = await packEncryptedPayload(
+				"",
+				currentReply,
+				compressedDataUrl,
+				roomSecret,
+			);
+
+			setMessages((prev) => [
+				...prev,
+				{
+					id,
+					content: "",
+					user: mySenderLabel,
+					role: "user",
+					timestamp,
+					replyTo: currentReply || undefined,
+					imageUrl: compressedDataUrl,
+					expiresAt,
+				},
+			]);
+
+			socket.send(
+				JSON.stringify({
+					type: "add",
+					id,
+					content: encryptedContent,
+					user: mySenderLabel,
+					role: "user",
+					timestamp,
+					expiresAt,
+				}),
+			);
+		} catch {
+			alert("画像の読み込みに失敗しました。別の画像でお試しください。");
+		} finally {
+			setSendingImg(false);
+		}
+	};
+
+	const handleUnsendMessage = (msgId: string) => {
+		setOpenMenuId(null);
+		if (!window.confirm("このメッセージの送信を取り消しますか？（全員の画面から削除されます）")) return;
+		setMessages((prev) => prev.filter((m) => m.id !== msgId));
+		socket.send(JSON.stringify({ type: "delete_msg", id: msgId }));
+	};
+
+	const handleSelectReply = (msg: RichChatMessage) => {
+		setOpenMenuId(null);
+		const summary = msg.imageUrl ? "📷 [画像]" : msg.content;
+		setReplyingTo({
+			user: msg.user,
+			text: summary.length > 40 ? summary.slice(0, 40) + "..." : summary,
+		});
+		inputRef.current?.focus();
+	};
+
+	const handleStartDirectChat = (e: React.FormEvent) => {
+		e.preventDefault();
+		const target = targetUserId.trim();
+		if (!target) return;
+		const pair = [user.id, target].sort().join("_");
+		const dmRoomId = `dm-${encodeURIComponent(pair)}`;
+		setRooms((prev) => {
+			if (prev.some((r) => r.id === dmRoomId)) return prev;
+			const updated: RoomItem[] = [{ id: dmRoomId, title: `${target} との個人チャット`, type: "private" }, ...prev];
+			localStorage.setItem(storageKey, JSON.stringify(updated));
+			return updated;
+		});
+		setTargetUserId("");
+		navigate(`/${dmRoomId}`);
+	};
+
+	const handleCreateSecretRoom = () => {
+		const newId = `private-${nanoid(8)}`;
+		const newKey = nanoid(24);
+		setRooms((prev) => {
+			const updated: RoomItem[] = [{ id: newId, title: "秘密の暗号化ルーム", type: "private", key: newKey }, ...prev];
+			localStorage.setItem(storageKey, JSON.stringify(updated));
+			return updated;
+		});
+		navigate(`/${newId}#k=${newKey}`);
+	};
+
+	const handleDeleteRoom = (e: React.MouseEvent, targetRoomId: string) => {
+		e.stopPropagation();
+		if (!window.confirm("このトークルームを一覧から削除しますか？")) return;
+
+		setRooms((prev) => {
+			const updated = prev.filter((r) => r.id !== targetRoomId);
+			localStorage.setItem(storageKey, JSON.stringify(updated));
+			return updated;
+		});
+
+		socket.send(
+			JSON.stringify({
+				type: "sync_rooms",
+				action: "delete",
+				userId: user.id,
+				roomId: targetRoomId,
+			}),
+		);
+
+		if (room === targetRoomId) {
+			navigate("/open-zatsudan-v2");
+		}
+	};
+
+	const displayRoomName = savedRoomObj
+		? savedRoomObj.title
+		: room?.startsWith("open-")
+			? room.replace("open-", "")
+			: decodeURIComponent(room || "みんなの雑談広場");
+
+	const handleRenameRoom = () => {
+		if (!room) return;
+		const newTitle = window.prompt("新しい部屋の名前を入力してください：", displayRoomName);
+		if (!newTitle || !newTitle.trim()) return;
+		const trimmed = newTitle.trim();
+		const isOpen = room.startsWith("open-");
+		const roomType: "open" | "private" = isOpen ? "open" : "private";
+
+		setRooms((prev) => {
+			const updated = prev.map((r) => (r.id === room ? { ...r, title: trimmed } : r));
+			localStorage.setItem(storageKey, JSON.stringify(updated));
+			return updated;
+		});
+
+		socket.send(
+			JSON.stringify({
+				type: "sync_rooms",
+				action: "rename",
+				userId: user.id,
+				roomId: room,
+				title: trimmed,
+				roomType,
+			}),
+		);
+	};
+
+	const copyInviteLink = () => {
+		const base = `${window.location.origin}/${room}`;
+		const inviteUrl = savedRoomObj?.key ? `${base}#k=${savedRoomObj.key}` : window.location.href;
+		navigator.clipboard.writeText(inviteUrl);
+		setCopied(true);
+		setTimeout(() => setCopied(false), 2000);
+	};
+
+	const sidebarContent = (
+		<div style={{ width: isCompact ? "280px" : "270px", flexShrink: 0, backgroundColor: "#181a20", borderRight: "1px solid #2c303a", display: "flex", flexDirection: "column", height: "100%" }}>
+			<div style={{ backgroundColor: "#111317", color: "#ffffff", padding: "12px 14px", borderBottom: "1px solid #2c303a", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+				<div style={{ minWidth: 0 }}>
+					<div style={{ fontWeight: "bold", fontSize: "15px", color: "#ffffff" }}>{user.nickname}</div>
+					<div style={{ fontSize: "11px", color: "#8e94a0" }}>ID: @{user.id}</div>
+				</div>
+				<div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+					<button
+						type="button"
+						onClick={onLogout}
+						style={{ backgroundColor: "#2a2e38", color: "#e0e0e0", border: "1px solid #3c414f", borderRadius: "8px", padding: "4px 8px", fontSize: "11px", cursor: "pointer", margin: 0 }}
+					>
+						ログアウト
+					</button>
+					{isCompact && (
+						<button
+							type="button"
+							onClick={() => setMobileDrawerOpen(false)}
+							style={{ backgroundColor: "#2a2e38", color: "#ffffff", border: "1px solid #3c414f", borderRadius: "8px", padding: "4px 8px", fontSize: "12px", cursor: "pointer", margin: 0 }}
+						>
+							×
+						</button>
+					)}
+				</div>
+			</div>
+
+			<div style={{ padding: "10px", borderBottom: "1px solid #2c303a", backgroundColor: "#14161b" }}>
+				<form onSubmit={handleStartDirectChat} style={{ display: "flex", gap: "4px", marginBottom: "6px" }}>
+					<input
+						type="text"
+						placeholder="相手のログインIDを入力..."
+						value={targetUserId}
+						onChange={(e) => setTargetUserId(e.target.value)}
+						style={{ flex: 1, margin: 0, padding: "4px 8px", borderRadius: "6px", border: "1px solid #3a3f4d", backgroundColor: "#262932", color: "#ffffff", fontSize: "14px", height: "32px" }}
+					/>
+					<button
+						type="submit"
+						style={{ margin: 0, backgroundColor: "#ffffff", color: "#111111", border: "none", borderRadius: "6px", padding: "0 10px", fontWeight: "bold", fontSize: "11px", cursor: "pointer", height: "32px" }}
+					>
+						トーク
+					</button>
+				</form>
+				<button
+					type="button"
+					onClick={handleCreateSecretRoom}
+					style={{ width: "100%", margin: 0, backgroundColor: "#262932", color: "#ffffff", border: "1px solid #3a3f4d", borderRadius: "6px", padding: "6px", fontWeight: "bold", fontSize: "11px", cursor: "pointer" }}
+				>
+					＋ 完全暗号化の秘密部屋を作る
+				</button>
+			</div>
+
+			<div style={{ flex: 1, overflowY: "auto" }}>
+				{rooms.map((item) => {
+					const isSelected = room === item.id;
+					const targetPath = item.key ? `/${item.id}#k=${item.key}` : `/${item.id}`;
+					return (
+						<div
+							key={item.id}
+							onClick={() => navigate(targetPath)}
+							style={{ padding: "12px 14px", borderBottom: "1px solid #23262f", backgroundColor: isSelected ? "#2a2e39" : "#181a20", cursor: "pointer", display: "flex", alignItems: "center", gap: "10px" }}
+						>
+							<div style={{ width: "36px", height: "36px", borderRadius: "50%", backgroundColor: item.type === "open" ? "#ffffff" : "#2f333d", color: item.type === "open" ? "#111111" : "#ffffff", border: "1px solid #454a59", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "14px", flexShrink: 0 }}>
+								{item.type === "open" ? "#" : "🔒"}
+							</div>
+							<div style={{ minWidth: 0, flex: 1 }}>
+								<div style={{ fontWeight: "bold", fontSize: "13px", color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+									{item.title}
+								</div>
+								<div style={{ fontSize: "11px", color: "#8e94a0" }}>
+									{item.type === "open" ? "オープンチャット" : "プライベート部屋"}
+								</div>
+							</div>
+							{item.type === "private" && (
+								<button
+									type="button"
+									onClick={(e) => handleDeleteRoom(e, item.id)}
+									title="トークを削除"
+									style={{ background: "none", border: "none", color: "#8e94a0", fontSize: "16px", cursor: "pointer", padding: "4px", margin: 0, flexShrink: 0 }}
+								>
+									×
+								</button>
+							)}
+						</div>
+					);
+				})}
+			</div>
+		</div>
+	);
+	return (
+		<div
+			onClick={() => setOpenMenuId(null)}
+			style={{ position: "relative", display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#0f1115", fontFamily: "sans-serif", boxShadow: "0 0 30px rgba(0,0,0,0.8)", overflow: "hidden", color: "#f5f5f5" }}
+		>
+			{!isCompact && sidebarContent}
+
+			{isCompact && mobileDrawerOpen && (
+				<div
+					onClick={() => setMobileDrawerOpen(false)}
+					style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.65)", zIndex: 80, display: "flex" }}
+				>
+					<div onClick={(e) => e.stopPropagation()} style={{ height: "100%" }}>
+						{sidebarContent}
+					</div>
+				</div>
+			)}
+
+			<div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, backgroundColor: "#0f1115" }}>
+				<div style={{ backgroundColor: "#111317", color: "#ffffff", padding: "10px 12px", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, borderBottom: "1px solid #2c303a", gap: "6px" }}>
+					<div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+						{isCompact && (
+							<button
+								type="button"
+								onClick={() => setMobileDrawerOpen(true)}
+								style={{ backgroundColor: "#262932", color: "#ffffff", border: "1px solid #3a3f4d", borderRadius: "8px", padding: "4px 8px", fontSize: "13px", fontWeight: "bold", cursor: "pointer", margin: 0, flexShrink: 0 }}
+							>
+								☰
+							</button>
+						)}
+						<div style={{ fontWeight: "bold", fontSize: isCompact ? "14px" : "15px", color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+							🔐 {displayRoomName}
+						</div>
+						<button
+							type="button"
+							onClick={handleRenameRoom}
+							style={{ backgroundColor: "#242832", color: "#d0d4dc", border: "1px solid #3a3f4d", borderRadius: "8px", padding: "2px 6px", fontSize: "11px", cursor: "pointer", margin: 0, flexShrink: 0 }}
+						>
+							✏️
+						</button>
+					</div>
+
+					<button
+						type="button"
+						onClick={copyInviteLink}
+						style={{ backgroundColor: copied ? "#ffffff" : "#262932", color: copied ? "#111111" : "#ffffff", border: "1px solid #3a3f4d", borderRadius: "12px", padding: "5px 10px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", margin: 0, flexShrink: 0 }}
+					>
+						{copied ? "コピー完了！" : "招待URL"}
+					</button>
+				</div>
+
+				<div ref={listContainerRef} style={{ flex: 1, overflowY: "auto", padding: "14px", display: "flex", flexDirection: "column", gap: "12px", backgroundColor: "#0f1115" }}>
+					{messages.map((message) => {
+						const isMe = message.user === mySenderLabel;
+						const isMenuOpen = openMenuId === message.id;
+						return (
+							<div key={message.id} style={{ display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start" }}>
+								{!isMe && (
+									<div style={{ fontSize: "11px", color: "#9aa0ac", marginBottom: "4px", marginLeft: "4px" }}>
+										{message.user}
+									</div>
+								)}
+								<div style={{ display: "flex", alignItems: "flex-end", gap: "6px", flexDirection: isMe ? "row-reverse" : "row", maxWidth: "88%" }}>
+									<div
+										style={{
+											backgroundColor: isMe ? "#ffffff" : "#262932",
+											color: isMe ? "#111111" : "#f5f5f5",
+											border: isMe ? "none" : "1px solid #353945",
+											padding: message.imageUrl && !message.content ? "8px" : "10px 14px",
+											borderRadius: "18px",
+											borderTopRightRadius: isMe ? "4px" : "18px",
+											borderTopLeftRadius: isMe ? "18px" : "4px",
+											wordBreak: "break-word",
+											fontSize: "15px",
+											lineHeight: "1.4",
+										}}
+									>
+										{message.replyTo && (
+											<div style={{ backgroundColor: isMe ? "#eceef2" : "#1b1e24", borderLeft: isMe ? "3px solid #111111" : "3px solid #ffffff", padding: "4px 8px", borderRadius: "4px", marginBottom: "6px", fontSize: "11px", color: isMe ? "#333" : "#ccc" }}>
+												<div style={{ fontWeight: "bold" }}>↩ {message.replyTo.user}</div>
+												<div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "200px" }}>
+													{message.replyTo.text}
+												</div>
+											</div>
+										)}
+										{message.imageUrl && (
+											<img
+												src={message.imageUrl}
+												alt="暗号化画像"
+												style={{ maxWidth: isCompact ? "200px" : "240px", maxHeight: "260px", borderRadius: "12px", display: "block", objectFit: "cover" }}
+											/>
+										)}
+										{message.content && <div>{message.content}</div>}
+									</div>
+
+									<div style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start", gap: "2px", flexShrink: 0 }}>
+										<button
+											type="button"
+											onClick={(e) => {
+												e.stopPropagation();
+												setOpenMenuId(isMenuOpen ? null : message.id);
+											}}
+											title="メニュー"
+											style={{ backgroundColor: "transparent", color: "#9aa0ac", border: "none", borderRadius: "6px", padding: "2px 6px", fontSize: "15px", fontWeight: "bold", cursor: "pointer", margin: 0, lineHeight: "1" }}
+										>
+											⋮
+										</button>
+
+										{isMenuOpen && (
+											<div
+												onClick={(e) => e.stopPropagation()}
+												style={{
+													position: "absolute",
+													bottom: "24px",
+													[isMe ? "right" : "left"]: 0,
+													backgroundColor: "#1f222a",
+													border: "1px solid #3c414f",
+													borderRadius: "10px",
+													padding: "4px",
+													boxShadow: "0 6px 18px rgba(0,0,0,0.7)",
+													zIndex: 50,
+													minWidth: "115px",
+													display: "flex",
+													flexDirection: "column",
+													gap: "2px",
+												}}
+											>
+												<button
+													type="button"
+													onClick={() => handleSelectReply(message)}
+													style={{ background: "none", border: "none", color: "#ffffff", textAlign: "left", padding: "6px 10px", fontSize: "12px", borderRadius: "6px", cursor: "pointer", margin: 0, whiteSpace: "nowrap" }}
+												>
+													↩ 返信する
+												</button>
+												{isMe && (
+													<button
+														type="button"
+														onClick={() => handleUnsendMessage(message.id)}
+														style={{ background: "none", border: "none", color: "#ff8a96", textAlign: "left", padding: "6px 10px", fontSize: "12px", borderRadius: "6px", cursor: "pointer", margin: 0, whiteSpace: "nowrap" }}
+													>
+														🗑️ 削除（取消）
+													</button>
+												)}
+											</div>
+										)}
+
+										{message.timestamp && (
+											<div style={{ fontSize: "10px", color: "#7c828f", whiteSpace: "nowrap" }}>
+												{message.timestamp}
+											</div>
+										)}
+									</div>
+								</div>
+							</div>
+						);
+					})}
+				</div>
+
+				{replyingTo && (
+					<div style={{ backgroundColor: "#1d2028", borderTop: "1px solid #2c303a", padding: "6px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "#e0e0e0", flexShrink: 0 }}>
+						<div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+							<span style={{ fontWeight: "bold", color: "#ffffff" }}>↩ {replyingTo.user} に返信: </span>
+							<span style={{ color: "#9aa0ac" }}>{replyingTo.text}</span>
+						</div>
+						<button
+							type="button"
+							onClick={() => setReplyingTo(null)}
+							style={{ background: "none", border: "none", color: "#9aa0ac", fontWeight: "bold", fontSize: "14px", cursor: "pointer", padding: "0 4px", margin: 0 }}
+						>
+							×
+						</button>
+					</div>
+				)}
+
+				<form
+					style={{ backgroundColor: "#111317", padding: "8px 10px", display: "flex", alignItems: "center", gap: "6px", margin: 0, borderTop: "1px solid #2c303a", flexShrink: 0 }}
+					onSubmit={async (e) => {
+						e.preventDefault();
+						const input = e.currentTarget.elements.namedItem("content") as HTMLInputElement;
+						const text = input.value.trim();
+						if (!text) return;
+						input.value = "";
+
+						const currentReply = replyingTo;
+						setReplyingTo(null);
+
+						const id = nanoid(8);
+						const timestamp = formatNowDateTime();
+						const expiresAt = Date.now() + TWO_HOURS_MS;
+						const encryptedContent = await packEncryptedPayload(text, currentReply, undefined, roomSecret);
+
+						setMessages((prev) => [
+							...prev,
+							{ id, content: text, user: mySenderLabel, role: "user", timestamp, replyTo: currentReply || undefined, expiresAt },
+						]);
+
+						socket.send(
+							JSON.stringify({
+								type: "add",
+								id,
+								content: encryptedContent,
+								user: mySenderLabel,
+								role: "user",
+								timestamp,
+								expiresAt,
+							}),
+						);
+					}}
+				>
+					<input
+						ref={fileInputRef}
+						type="file"
+						accept="image/*"
+						onChange={handleImageSelect}
+						style={{ display: "none" }}
+					/>
+					<button
+						type="button"
+						disabled={sendingImg}
+						onClick={() => fileInputRef.current?.click()}
+						title="画像を送信（2時間で自動消去）"
+						style={{ margin: 0, backgroundColor: "#262932", color: "#ffffff", border: "1px solid #3a3f4d", borderRadius: "50%", width: "38px", height: "38px", fontSize: "15px", cursor: "pointer", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}
+					>
+						{sendingImg ? "…" : "📷"}
+					</button>
+					<input
+						ref={inputRef}
+						type="text"
+						name="content"
+						placeholder={replyingTo ? `${replyingTo.user} への返信...` : "メッセージを入力（2時間で自動消去）..."}
+						autoComplete="off"
+						style={{ flex: 1, minWidth: 0, margin: 0, borderRadius: "20px", backgroundColor: "#262932", color: "#ffffff", border: "1px solid #3a3f4d", padding: "8px 14px", fontSize: "16px", height: "38px" }}
+					/>
+					<button
+						type="submit"
