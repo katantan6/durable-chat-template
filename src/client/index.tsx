@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { usePartySocket } from "partysocket/react";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
 	BrowserRouter,
 	Routes,
@@ -104,6 +104,7 @@ function useAuth() {
 
 	return { user, loginUser, logoutUser };
 }
+
 function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 	const [isRegister, setIsRegister] = useState(false);
 	const [id, setId] = useState("");
@@ -249,6 +250,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 		</div>
 	);
 }
+
 function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => void }) {
 	const storageKey = `chat_room_history_${user.id}`;
 	const [rooms, setRooms] = useState<RoomItem[]>(() => {
@@ -264,7 +266,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const { room } = useParams();
 	const location = useLocation();
 	const navigate = useNavigate();
-	const messagesEndRef = useRef<HTMLDivElement>(null);
+	const listContainerRef = useRef<HTMLDivElement>(null);
 
 	const hashKey = new URLSearchParams(location.hash.replace(/^#/, "")).get("k");
 	const savedRoomObj = rooms.find((r) => r.id === room);
@@ -363,8 +365,12 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		}
 	}, [room]);
 
-	useEffect(() => {
-		messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+	// アニメーションなしで最初から一番下を表示する
+	useLayoutEffect(() => {
+		const el = listContainerRef.current;
+		if (el) {
+			el.scrollTop = el.scrollHeight;
+		}
 	}, [messages]);
 
 	const handleStartDirectChat = (e: React.FormEvent) => {
@@ -392,6 +398,31 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			return updated;
 		});
 		navigate(`/${newId}#k=${newKey}`);
+	};
+
+	// 個人チャットを一覧から削除する関数
+	const handleDeleteRoom = (e: React.MouseEvent, targetRoomId: string) => {
+		e.stopPropagation();
+		if (!window.confirm("このトークルームを一覧から削除しますか？")) return;
+
+		setRooms((prev) => {
+			const updated = prev.filter((r) => r.id !== targetRoomId);
+			localStorage.setItem(storageKey, JSON.stringify(updated));
+			return updated;
+		});
+
+		socket.send(
+			JSON.stringify({
+				type: "sync_rooms",
+				action: "delete",
+				userId: user.id,
+				roomId: targetRoomId,
+			}),
+		);
+
+		if (room === targetRoomId) {
+			navigate("/open-zatsudan-v2");
+		}
 	};
 
 	const displayRoomName = savedRoomObj
@@ -435,6 +466,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	};
 
 	const mySenderLabel = `${user.nickname} (@${user.id})`;
+
 	return (
 		<div style={{ display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#7494c0", fontFamily: "sans-serif", boxShadow: "0 0 25px rgba(0,0,0,0.25)", overflow: "hidden" }}>
 			<div style={{ width: "280px", flexShrink: 0, backgroundColor: "#ffffff", borderRight: "1px solid #dcdcdc", display: "flex", flexDirection: "column", height: "100%" }}>
@@ -498,6 +530,16 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 										{item.type === "open" ? "E2EEオープンチャット" : "E2EE個人チャット"}
 									</div>
 								</div>
+								{item.type === "private" && (
+									<button
+										type="button"
+										onClick={(e) => handleDeleteRoom(e, item.id)}
+										title="トークを削除"
+										style={{ background: "none", border: "none", color: "#999", fontSize: "14px", cursor: "pointer", padding: "4px", margin: 0, flexShrink: 0 }}
+									>
+										×
+									</button>
+								)}
 							</div>
 						);
 					})}
@@ -528,7 +570,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					</button>
 				</div>
 
-				<div style={{ flex: 1, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
+				<div ref={listContainerRef} style={{ flex: 1, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
 					{messages.map((message) => {
 						const isMe = message.user === mySenderLabel;
 						return (
@@ -551,7 +593,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 							</div>
 						);
 					})}
-					<div ref={messagesEndRef} />
 				</div>
 
 				<form
@@ -619,3 +660,4 @@ function AppWrapper() {
 }
 
 createRoot(document.getElementById("root")!).render(<AppWrapper />);
+
