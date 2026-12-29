@@ -14,6 +14,7 @@ interface AppEnv extends Env {
 interface RichChatMessage extends ChatMessage {
 	timestamp?: string;
 	expiresAt?: number;
+	readBy?: string[];
 }
 
 async function hashPassword(password: string): Promise<string> {
@@ -33,7 +34,6 @@ export class Chat extends Server<AppEnv> {
 		this.broadcast(JSON.stringify(message), exclude);
 	}
 
-	// 2時間経過して期限切れになった画像を掃除する関数
 	cleanupExpired() {
 		const now = Date.now();
 		const beforeCount = this.messages.length;
@@ -51,13 +51,16 @@ export class Chat extends Server<AppEnv> {
 
 	async onStart() {
 		this.ctx.storage.sql.exec(
-			`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user TEXT, role TEXT, content TEXT, timestamp TEXT, expires_at INTEGER)`,
+			`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user TEXT, role TEXT, content TEXT, timestamp TEXT, expires_at INTEGER, read_by TEXT)`,
 		);
 		try {
 			this.ctx.storage.sql.exec(`ALTER TABLE messages ADD COLUMN timestamp TEXT`);
 		} catch {}
 		try {
 			this.ctx.storage.sql.exec(`ALTER TABLE messages ADD COLUMN expires_at INTEGER`);
+		} catch {}
+		try {
+			this.ctx.storage.sql.exec(`ALTER TABLE messages ADD COLUMN read_by TEXT`);
 		} catch {}
 
 		const now = Date.now();
@@ -67,9 +70,24 @@ export class Chat extends Server<AppEnv> {
 		);
 
 		const rows = this.ctx.storage.sql
-			.exec(`SELECT id, user, role, content, timestamp, expires_at as expiresAt FROM messages`)
-			.toArray() as RichChatMessage[];
-		this.messages = rows;
+			.exec(`SELECT id, user, role, content, timestamp, expires_at as expiresAt, read_by FROM messages`)
+			.toArray() as Array<RichChatMessage & { read_by?: string }>;
+
+		this.messages = rows.map((r) => {
+			let parsedReadBy: string[] = [];
+			try {
+				if (r.read_by) parsedReadBy = JSON.parse(r.read_by);
+			} catch {}
+			return {
+				id: r.id,
+				user: r.user,
+				role: r.role,
+				content: r.content,
+				timestamp: r.timestamp,
+				expiresAt: r.expiresAt,
+				readBy: parsedReadBy,
+			};
+		});
 	}
 
 	onConnect(connection: Connection) {
@@ -84,62 +102,78 @@ export class Chat extends Server<AppEnv> {
 
 	saveMessage(message: RichChatMessage) {
 		this.cleanupExpired();
+		const readBy = Array.isArray(message.readBy) ? message.readBy : [];
+		const msgWithRead: RichChatMessage = { ...message, readBy };
+
 		const existingMessage = this.messages.find((m) => m.id === message.id);
 		if (existingMessage) {
 			this.messages = this.messages.map((m) =>
-				m.id === message.id ? message : m,
+				m.id === message.id ? msgWithRead : m,
 			);
 		} else {
-			this.messages.push(message);
+			this.messages.push(msgWithRead);
 		}
 
 		const ts = message.timestamp || "";
 		const exp = message.expiresAt ?? null;
+		const rbJson = JSON.stringify(readBy);
+
 		this.ctx.storage.sql.exec(
-			`INSERT INTO messages (id, user, role, content, timestamp, expires_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET content = ?, timestamp = ?, expires_at = ?`,
+			`INSERT INTO messages (id, user, role, content, timestamp, expires_at, read_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET content = ?, timestamp = ?, expires_at = ?, read_by = ?`,
 			message.id,
 			message.user,
 			message.role,
 			message.content,
 			ts,
 			exp,
+			rbJson,
 			message.content,
 			ts,
 			exp,
+			rbJson,
 		);
-
-		// 画像（expiresAtあり）はD1の容量節約のため保存せず、文字メッセージのみD1に保存
-		if (!exp) {
-			try {
-				this.env.DB.prepare(
-					`INSERT INTO messages (id, room_id, user_id, sender_name, content) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET content = ?`,
-				)
-					.bind(
-						message.id,
-						this.name || "default",
-						message.user,
-						message.user,
-						message.content,
-						message.content,
-					)
-					.run();
-			} catch {}
-		}
 	}
 
 	async onMessage(connection: Connection, message: WSMessage) {
 		const parsed = JSON.parse(message as string) as Record<string, unknown>;
+
+		// 既読をつけた処理
+		if (parsed.type === "mark_read") {
+			const readerId = String(parsed.readerId || "").trim();
+			const readerLabel = String(parsed.readerLabel || "").trim();
+			if (!readerId) return;
+
+			let changed = false;
+			const updatedPairs: Array<{ id: string; readBy: string[] }> = [];
+
+			this.messages = this.messages.map((m) => {
+				if (m.user === readerLabel) return m;
+				const current = Array.isArray(m.readBy) ? m.readBy : [];
+				if (!current.includes(readerId)) {
+					changed = true;
+					const next = [...current, readerId];
+					updatedPairs.push({ id: m.id, readBy: next });
+					this.ctx.storage.sql.exec(
+						`UPDATE messages SET read_by = ? WHERE id = ?`,
+						JSON.stringify(next),
+						m.id,
+					);
+					return { ...m, readBy: next };
+				}
+				return m;
+			});
+
+			if (changed) {
+				this.broadcastMessage({ type: "read_update", updates: updatedPairs });
+			}
+			return;
+		}
 
 		if (parsed.type === "delete_msg") {
 			const targetId = String(parsed.id || "");
 			if (!targetId) return;
 			this.messages = this.messages.filter((m) => m.id !== targetId);
 			this.ctx.storage.sql.exec(`DELETE FROM messages WHERE id = ?`, targetId);
-			try {
-				await this.env.DB.prepare(`DELETE FROM messages WHERE id = ?`)
-					.bind(targetId)
-					.run();
-			} catch {}
 			this.broadcastMessage({ type: "delete_msg", id: targetId });
 			return;
 		}
