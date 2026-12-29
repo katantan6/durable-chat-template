@@ -24,7 +24,6 @@ const DEFAULT_OPEN_CHATS: RoomItem[] = [
 	{ id: "open-soudan", title: "なんでも質問・相談室", type: "open" },
 ];
 
-// ブラウザ内でSHA-256ハッシュ化する関数（生のパスワードをサーバーに送らない）
 async function clientHash(text: string): Promise<string> {
 	const data = new TextEncoder().encode(text + "_e2ee_client_salt");
 	const buf = await crypto.subtle.digest("SHA-256", data);
@@ -33,7 +32,6 @@ async function clientHash(text: string): Promise<string> {
 		.join("");
 }
 
-// 秘密鍵文字列からAES-GCM暗号鍵を生成する関数
 async function deriveAesKey(secret: string): Promise<CryptoKey> {
 	const raw = new TextEncoder().encode(secret);
 	const hash = await crypto.subtle.digest("SHA-256", raw);
@@ -43,7 +41,6 @@ async function deriveAesKey(secret: string): Promise<CryptoKey> {
 	]);
 }
 
-// メッセージをブラウザ内で暗号化する関数（サーバーには暗号文だけ送る）
 async function encryptText(plain: string, secret: string): Promise<string> {
 	try {
 		const key = await deriveAesKey(secret);
@@ -59,7 +56,6 @@ async function encryptText(plain: string, secret: string): Promise<string> {
 	}
 }
 
-// 暗号文をブラウザ内で元の日本語に戻す関数
 async function decryptText(cipherText: string, secret: string): Promise<string> {
 	if (!cipherText.startsWith("ENC:")) return cipherText;
 	try {
@@ -102,13 +98,12 @@ function useAuth() {
 	};
 
 	const logoutUser = () => {
+		localStorage.clear();
 		setUser(null);
-		localStorage.removeItem("chat_saved_account");
 	};
 
 	return { user, loginUser, logoutUser };
 }
-
 function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 	const [isRegister, setIsRegister] = useState(false);
 	const [id, setId] = useState("");
@@ -140,7 +135,6 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 		setLoading(true);
 		const reqId = nanoid(8);
 		pendingReqId.current = reqId;
-		// 送信前にブラウザ側でパスワードをハッシュ化
 		const safePassword = await clientHash(password);
 		authSocket.send(
 			JSON.stringify({
@@ -234,6 +228,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 		</div>
 	);
 }
+
 function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => void }) {
 	const storageKey = `chat_room_history_${user.id}`;
 	const [rooms, setRooms] = useState<RoomItem[]>(() => {
@@ -251,12 +246,10 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const navigate = useNavigate();
 	const messagesEndRef = useRef<HTMLDivElement>(null);
 
-	// URLのハッシュ(#k=秘密鍵)またはローカル保存からこの部屋の暗号鍵を取得
 	const hashKey = new URLSearchParams(location.hash.replace(/^#/, "")).get("k");
 	const savedRoomObj = rooms.find((r) => r.id === room);
 	const roomSecret = hashKey || savedRoomObj?.key || `default_room_secret_${room}`;
 
-	// URLに鍵がついていたらデバイス内にも保存（サーバーには送らない）
 	useEffect(() => {
 		if (room && hashKey) {
 			setRooms((prev) => {
@@ -330,7 +323,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			}
 		},
 	});
-
 	useEffect(() => {
 		if (room) {
 			setMessages([]);
