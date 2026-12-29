@@ -42,12 +42,9 @@ export class Chat extends Server<AppEnv> {
 	saveMessage(message: ChatMessage) {
 		const existingMessage = this.messages.find((m) => m.id === message.id);
 		if (existingMessage) {
-			this.messages = this.messages.map((m) => {
-				if (m.id === message.id) {
-					return message;
-				}
-				return m;
-			});
+			this.messages = this.messages.map((m) =>
+				m.id === message.id ? message : m,
+			);
 		} else {
 			this.messages.push(message);
 		}
@@ -80,9 +77,8 @@ export class Chat extends Server<AppEnv> {
 	async onMessage(connection: Connection, message: WSMessage) {
 		const parsed = JSON.parse(message as string) as Record<string, unknown>;
 
-		// WebSocket経由のアカウント登録・ログイン処理
 		if (parsed.type === "auth") {
-			const reqId = parsed.reqId as string;
+			const reqId = String(parsed.reqId || "");
 			const action = parsed.action as "register" | "login";
 			const userId = String(parsed.id || "").trim();
 			const password = String(parsed.password || "").trim();
@@ -188,7 +184,6 @@ export class Chat extends Server<AppEnv> {
 			return;
 		}
 
-		// WebSocket経由のルーム履歴同期
 		if (parsed.type === "sync_rooms") {
 			const userId = String(parsed.userId || "");
 			try {
