@@ -11,7 +11,12 @@ import {
 } from "react-router";
 import { nanoid } from "nanoid";
 
-import { names, type ChatMessage, type Message } from "../shared";
+import type { ChatMessage, Message } from "../shared";
+
+type UserAccount = {
+	id: string;
+	nickname: string;
+};
 
 type RoomItem = {
 	id: string;
@@ -25,249 +30,328 @@ const DEFAULT_OPEN_CHATS: RoomItem[] = [
 	{ id: "open-soudan", title: "なんでも質問・相談室", type: "open" },
 ];
 
-function useUserName() {
-	const [name, setName] = useState(() => {
-		const saved = localStorage.getItem("chat_user_name");
-		if (saved) return saved;
-		return names[Math.floor(Math.random() * names.length)];
-	});
-
-	const updateName = (newName: string) => {
-		setName(newName);
-		localStorage.setItem("chat_user_name", newName);
-	};
-
-	return [name, updateName] as const;
-}
-
-function useRoomHistory() {
-	const [rooms, setRooms] = useState<RoomItem[]>(() => {
+function useAuth() {
+	const [user, setUser] = useState<UserAccount | null>(() => {
 		try {
-			const saved = localStorage.getItem("chat_room_history");
-			if (saved) return JSON.parse(saved);
-		} catch {}
-		return DEFAULT_OPEN_CHATS;
+			const saved = localStorage.getItem("chat_saved_account");
+			return saved ? JSON.parse(saved) : null;
+		} catch {
+			return null;
+		}
 	});
 
-	const addRoom = (roomId: string) => {
-		if (!roomId) return;
-		setRooms((prev) => {
-			if (prev.some((r) => r.id === roomId)) return prev;
-			const isOpen = roomId.startsWith("open-");
-			const newRoom: RoomItem = {
-				id: roomId,
-				title: isOpen
-					? roomId.replace("open-", "")
-					: decodeURIComponent(roomId),
-				type: isOpen ? "open" : "private",
-			};
-			const updated = [newRoom, ...prev];
-			localStorage.setItem("chat_room_history", JSON.stringify(updated));
-			return updated;
-		});
+	const loginUser = (account: UserAccount) => {
+		setUser(account);
+		localStorage.setItem("chat_saved_account", JSON.stringify(account));
 	};
 
-	return { rooms, addRoom };
+	const logoutUser = () => {
+		setUser(null);
+		localStorage.removeItem("chat_saved_account");
+	};
+
+	return { user, loginUser, logoutUser };
 }
 
-function Sidebar({
-	name,
-	setName,
-	rooms,
-	currentRoom,
-	onSelectRoom,
-}: {
-	name: string;
-	setName: (n: string) => void;
-	rooms: RoomItem[];
-	currentRoom?: string;
-	onSelectRoom: (id: string) => void;
-}) {
-	const [secretRoom, setSecretRoom] = useState("");
+function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
+	const [isRegister, setIsRegister] = useState(false);
+	const [id, setId] = useState("");
+	const [password, setPassword] = useState("");
+	const [nickname, setNickname] = useState("");
+	const [error, setError] = useState("");
+	const [loading, setLoading] = useState(false);
 
-	const handleJoinPrivate = (e: React.FormEvent) => {
+	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
-		const trimmed = secretRoom.trim();
-		if (!trimmed) return;
-		setSecretRoom("");
-		onSelectRoom(encodeURIComponent(trimmed));
+		setError("");
+		setLoading(true);
+
+		try {
+			const res = await fetch("/api/auth", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: isRegister ? "register" : "login",
+					id,
+					password,
+					nickname,
+				}),
+			});
+			const data = (await res.json()) as {
+				ok: boolean;
+				user?: UserAccount;
+				error?: string;
+			};
+
+			if (!data.ok || !data.user) {
+				setError(data.error || "エラーが発生しました");
+			} else {
+				onLogin(data.user);
+			}
+		} catch {
+			setError("サーバーに接続できませんでした");
+		} finally {
+			setLoading(false);
+		}
 	};
 
 	return (
 		<div
 			style={{
-				width: "280px",
-				flexShrink: 0,
-				backgroundColor: "#ffffff",
-				borderRight: "1px solid #dcdcdc",
 				display: "flex",
-				flexDirection: "column",
-				height: "100%",
+				alignItems: "center",
+				justifyContent: "center",
+				height: "100dvh",
+				backgroundColor: "#273246",
+				fontFamily:
+					'-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Meiryo", sans-serif',
+				padding: "16px",
 			}}
 		>
-			{/* サイドバー上部（プロフィール） */}
 			<div
 				style={{
-					backgroundColor: "#273246",
-					color: "#ffffff",
-					padding: "12px 14px",
-					display: "flex",
-					flexDirection: "column",
-					gap: "8px",
+					width: "100%",
+					maxWidth: "380px",
+					backgroundColor: "#ffffff",
+					borderRadius: "16px",
+					padding: "28px 24px",
+					boxShadow: "0 10px 30px rgba(0,0,0,0.3)",
 				}}
 			>
-				<div style={{ fontWeight: "bold", fontSize: "16px" }}>トーク一覧</div>
-				<div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-					<span style={{ fontSize: "11px", color: "#ccc" }}>名前:</span>
-					<input
-						type="text"
-						value={name}
-						onChange={(e) => setName(e.target.value)}
-						style={{
-							flex: 1,
-							padding: "4px 8px",
-							borderRadius: "10px",
-							border: "none",
-							fontSize: "12px",
-							margin: 0,
-							height: "26px",
-							backgroundColor: "#ffffff",
-							color: "#333",
-						}}
-					/>
-				</div>
-			</div>
-
-			{/* 個人部屋の作成・合言葉入力 */}
-			<div
-				style={{
-					padding: "10px",
-					borderBottom: "1px solid #eee",
-					backgroundColor: "#f8f9fa",
-				}}
-			>
-				<form
-					onSubmit={handleJoinPrivate}
-					style={{ display: "flex", gap: "4px", marginBottom: "6px" }}
+				<div
+					style={{
+						textAlign: "center",
+						fontWeight: "bold",
+						fontSize: "22px",
+						color: "#06c755",
+						marginBottom: "6px",
+					}}
 				>
-					<input
-						type="text"
-						placeholder="合言葉で個人部屋へ..."
-						value={secretRoom}
-						onChange={(e) => setSecretRoom(e.target.value)}
+					LINE風チャット
+				</div>
+				<div
+					style={{
+						textAlign: "center",
+						fontSize: "13px",
+						color: "#666",
+						marginBottom: "20px",
+					}}
+				>
+					{isRegister
+						? "新しいアカウントを作成します"
+						: "アカウントにログイン"}
+				</div>
+
+				{error && (
+					<div
 						style={{
-							flex: 1,
-							margin: 0,
-							padding: "4px 8px",
-							borderRadius: "6px",
-							border: "1px solid #ccc",
+							backgroundColor: "#ffecec",
+							color: "#d93025",
+							padding: "10px",
+							borderRadius: "8px",
 							fontSize: "12px",
-							height: "30px",
+							marginBottom: "14px",
+							textAlign: "center",
 						}}
-					/>
+					>
+						{error}
+					</div>
+				)}
+
+				<form
+					onSubmit={handleSubmit}
+					style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+				>
+					<div>
+						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>
+							ログインID（半角英数字）
+						</label>
+						<input
+							type="text"
+							required
+							placeholder="例: taro123"
+							value={id}
+							onChange={(e) => setId(e.target.value)}
+							style={{
+								width: "100%",
+								marginTop: "4px",
+								marginBottom: 0,
+								padding: "10px 12px",
+								borderRadius: "8px",
+								border: "1px solid #ccc",
+								fontSize: "14px",
+							}}
+						/>
+					</div>
+
+					<div>
+						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>
+							パスワード
+						</label>
+						<input
+							type="password"
+							required
+							placeholder="パスワードを入力"
+							value={password}
+							onChange={(e) => setPassword(e.target.value)}
+							style={{
+								width: "100%",
+								marginTop: "4px",
+								marginBottom: 0,
+								padding: "10px 12px",
+								borderRadius: "8px",
+								border: "1px solid #ccc",
+								fontSize: "14px",
+							}}
+						/>
+					</div>
+
+					{isRegister && (
+						<div>
+							<label
+								style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}
+							>
+								チャットで表示する名前
+							</label>
+							<input
+								type="text"
+								required
+								placeholder="例: たろう"
+								value={nickname}
+								onChange={(e) => setNickname(e.target.value)}
+								style={{
+									width: "100%",
+									marginTop: "4px",
+									marginBottom: 0,
+									padding: "10px 12px",
+									borderRadius: "8px",
+									border: "1px solid #ccc",
+									fontSize: "14px",
+								}}
+							/>
+						</div>
+					)}
+
 					<button
 						type="submit"
+						disabled={loading}
 						style={{
-							margin: 0,
+							marginTop: "6px",
+							marginBottom: 0,
 							backgroundColor: "#06c755",
 							color: "#fff",
 							border: "none",
-							borderRadius: "6px",
-							padding: "0 10px",
+							borderRadius: "8px",
+							padding: "12px",
 							fontWeight: "bold",
-							fontSize: "11px",
+							fontSize: "15px",
 							cursor: "pointer",
-							height: "30px",
 						}}
 					>
-						入室
+						{loading
+							? "処理中..."
+							: isRegister
+								? "アカウントを作成して開始"
+								: "ログイン"}
 					</button>
 				</form>
-				<button
-					type="button"
-					onClick={() => onSelectRoom(`private-${nanoid(8)}`)}
-					style={{
-						width: "100%",
-						margin: 0,
-						backgroundColor: "#ffffff",
-						color: "#273246",
-						border: "1px solid #ccc",
-						borderRadius: "6px",
-						padding: "5px",
-						fontWeight: "bold",
-						fontSize: "11px",
-						cursor: "pointer",
-					}}
-				>
-					＋ 新しい個人チャットを作る
-				</button>
-			</div>
 
-			{/* トークルーム一覧リスト */}
-			<div style={{ flex: 1, overflowY: "auto" }}>
-				{rooms.map((item) => {
-					const isSelected = currentRoom === item.id;
-					return (
-						<div
-							key={item.id}
-							onClick={() => onSelectRoom(item.id)}
-							style={{
-								padding: "12px 14px",
-								borderBottom: "1px solid #f0f0f0",
-								backgroundColor: isSelected ? "#e8f3ff" : "#ffffff",
-								cursor: "pointer",
-								display: "flex",
-								alignItems: "center",
-								gap: "10px",
-							}}
-						>
-							<div
-								style={{
-									width: "36px",
-									height: "36px",
-									borderRadius: "50%",
-									backgroundColor: item.type === "open" ? "#06c755" : "#4a658a",
-									color: "#fff",
-									display: "flex",
-									alignItems: "center",
-									justifyContent: "center",
-									fontWeight: "bold",
-									fontSize: "14px",
-									flexShrink: 0,
-								}}
-							>
-								{item.type === "open" ? "#" : "🔒"}
-							</div>
-							<div style={{ minWidth: 0, flex: 1 }}>
-								<div
-									style={{
-										fontWeight: "bold",
-										fontSize: "13px",
-										color: "#111",
-										whiteSpace: "nowrap",
-										overflow: "hidden",
-										textOverflow: "ellipsis",
-									}}
-								>
-									{item.title}
-								</div>
-								<div style={{ fontSize: "11px", color: "#888" }}>
-									{item.type === "open" ? "オープンチャット" : "個人チャット"}
-								</div>
-							</div>
-						</div>
-					);
-				})}
+				<div style={{ textAlign: "center", marginTop: "16px" }}>
+					<button
+						type="button"
+						onClick={() => {
+							setIsRegister(!isRegister);
+							setError("");
+						}}
+						style={{
+							background: "none",
+							border: "none",
+							color: "#273246",
+							textDecoration: "underline",
+							fontSize: "13px",
+							cursor: "pointer",
+							margin: 0,
+						}}
+					>
+						{isRegister
+							? "すでにアカウントをお持ちの方はこちら（ログイン）"
+							: "初めての方はこちら（新規アカウント作成）"}
+					</button>
+				</div>
 			</div>
 		</div>
 	);
 }
+function useRoomHistory(userId: string) {
+	const storageKey = `chat_room_history_${userId}`;
+	const [rooms, setRooms] = useState<RoomItem[]>(() => {
+		try {
+			const saved = localStorage.getItem(storageKey);
+			if (saved) return JSON.parse(saved);
+		} catch {}
+		return DEFAULT_OPEN_CHATS;
+	});
 
-function MainLayout() {
-	const [name, setName] = useUserName();
-	const { rooms, addRoom } = useRoomHistory();
+	// 初回読み込み時にD1データベースから自分のトーク履歴を同期
+	useEffect(() => {
+		fetch(`/api/rooms?userId=${encodeURIComponent(userId)}`)
+			.then((res) => res.json())
+			.then((data: { rooms?: RoomItem[] }) => {
+				if (data.rooms && data.rooms.length > 0) {
+					setRooms((prev) => {
+						const map = new Map<string, RoomItem>();
+						[...data.rooms!, ...prev, ...DEFAULT_OPEN_CHATS].forEach((r) => {
+							if (!map.has(r.id)) map.set(r.id, r);
+						});
+						const merged = Array.from(map.values());
+						localStorage.setItem(storageKey, JSON.stringify(merged));
+						return merged;
+					});
+				}
+			})
+			.catch(() => {});
+	}, [userId]);
+
+	const addRoom = (roomId: string, customTitle?: string) => {
+		if (!roomId) return;
+		const isOpen = roomId.startsWith("open-");
+		const defaultObj = DEFAULT_OPEN_CHATS.find((d) => d.id === roomId);
+		const title =
+			customTitle ||
+			defaultObj?.title ||
+			(isOpen ? roomId.replace("open-", "") : decodeURIComponent(roomId));
+		const type: "open" | "private" = isOpen ? "open" : "private";
+
+		setRooms((prev) => {
+			if (prev.some((r) => r.id === roomId)) return prev;
+			const newRoom: RoomItem = { id: roomId, title, type };
+			const updated = [newRoom, ...prev];
+			localStorage.setItem(storageKey, JSON.stringify(updated));
+			return updated;
+		});
+
+		// D1データベースにも参加履歴を保存
+		fetch("/api/rooms", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ userId, roomId, title, type }),
+		}).catch(() => {});
+	};
+
+	return { rooms, addRoom };
+}
+
+function MainLayout({
+	user,
+	onLogout,
+}: {
+	user: UserAccount;
+	onLogout: () => void;
+}) {
+	const { rooms, addRoom } = useRoomHistory(user.id);
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [copied, setCopied] = useState(false);
+	const [targetUserId, setTargetUserId] = useState("");
 	const { room } = useParams();
 	const navigate = useNavigate();
 	const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -332,6 +416,17 @@ function MainLayout() {
 		messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
 	}, [messages]);
 
+	const handleStartDirectChat = (e: React.FormEvent) => {
+		e.preventDefault();
+		const target = targetUserId.trim();
+		if (!target) return;
+		const pair = [user.id, target].sort().join("_");
+		const dmRoomId = `dm-${encodeURIComponent(pair)}`;
+		addRoom(dmRoomId, `${target} との個人チャット`);
+		setTargetUserId("");
+		navigate(`/${dmRoomId}`);
+	};
+
 	const copyInviteLink = () => {
 		navigator.clipboard.writeText(window.location.href);
 		setCopied(true);
@@ -344,6 +439,8 @@ function MainLayout() {
 		: room?.startsWith("open-")
 			? room.replace("open-", "")
 			: decodeURIComponent(room || "みんなの雑談広場");
+
+	const mySenderLabel = `${user.nickname} (@${user.id})`;
 
 	return (
 		<div
@@ -360,13 +457,183 @@ function MainLayout() {
 			}}
 		>
 			{/* 左側：トーク一覧サイドバー */}
-			<Sidebar
-				name={name}
-				setName={setName}
-				rooms={rooms}
-				currentRoom={room}
-				onSelectRoom={(id) => navigate(`/${id}`)}
-			/>
+			<div
+				style={{
+					width: "280px",
+					flexShrink: 0,
+					backgroundColor: "#ffffff",
+					borderRight: "1px solid #dcdcdc",
+					display: "flex",
+					flexDirection: "column",
+					height: "100%",
+				}}
+			>
+				<div
+					style={{
+						backgroundColor: "#273246",
+						color: "#ffffff",
+						padding: "12px 14px",
+						display: "flex",
+						justifyContent: "space-between",
+						alignItems: "center",
+					}}
+				>
+					<div style={{ minWidth: 0 }}>
+						<div
+							style={{
+								fontWeight: "bold",
+								fontSize: "15px",
+								whiteSpace: "nowrap",
+								overflow: "hidden",
+								textOverflow: "ellipsis",
+							}}
+						>
+							{user.nickname}
+						</div>
+						<div style={{ fontSize: "11px", color: "#aab4c8" }}>
+							ID: @{user.id}
+						</div>
+					</div>
+					<button
+						type="button"
+						onClick={onLogout}
+						style={{
+							backgroundColor: "#3b4a66",
+							color: "#fff",
+							border: "none",
+							borderRadius: "8px",
+							padding: "4px 8px",
+							fontSize: "11px",
+							cursor: "pointer",
+							margin: 0,
+							flexShrink: 0,
+						}}
+					>
+						ログアウト
+					</button>
+				</div>
+
+				<div
+					style={{
+						padding: "10px",
+						borderBottom: "1px solid #eee",
+						backgroundColor: "#f8f9fa",
+					}}
+				>
+					<form
+						onSubmit={handleStartDirectChat}
+						style={{ display: "flex", gap: "4px", marginBottom: "6px" }}
+					>
+						<input
+							type="text"
+							placeholder="相手のログインIDを入力..."
+							value={targetUserId}
+							onChange={(e) => setTargetUserId(e.target.value)}
+							style={{
+								flex: 1,
+								margin: 0,
+								padding: "4px 8px",
+								borderRadius: "6px",
+								border: "1px solid #ccc",
+								fontSize: "12px",
+								height: "30px",
+							}}
+						/>
+						<button
+							type="submit"
+							style={{
+								margin: 0,
+								backgroundColor: "#06c755",
+								color: "#fff",
+								border: "none",
+								borderRadius: "6px",
+								padding: "0 10px",
+								fontWeight: "bold",
+								fontSize: "11px",
+								cursor: "pointer",
+								height: "30px",
+							}}
+						>
+							トーク
+						</button>
+					</form>
+					<button
+						type="button"
+						onClick={() => navigate(`/private-${nanoid(8)}`)}
+						style={{
+							width: "100%",
+							margin: 0,
+							backgroundColor: "#ffffff",
+							color: "#273246",
+							border: "1px solid #ccc",
+							borderRadius: "6px",
+							padding: "5px",
+							fontWeight: "bold",
+							fontSize: "11px",
+							cursor: "pointer",
+						}}
+					>
+						＋ 招待用グループ部屋を作る
+					</button>
+				</div>
+
+				<div style={{ flex: 1, overflowY: "auto" }}>
+					{rooms.map((item) => {
+						const isSelected = room === item.id;
+						return (
+							<div
+								key={item.id}
+								onClick={() => navigate(`/${item.id}`)}
+								style={{
+									padding: "12px 14px",
+									borderBottom: "1px solid #f0f0f0",
+									backgroundColor: isSelected ? "#e8f3ff" : "#ffffff",
+									cursor: "pointer",
+									display: "flex",
+									alignItems: "center",
+									gap: "10px",
+								}}
+							>
+								<div
+									style={{
+										width: "36px",
+										height: "36px",
+										borderRadius: "50%",
+										backgroundColor:
+											item.type === "open" ? "#06c755" : "#4a658a",
+										color: "#fff",
+										display: "flex",
+										alignItems: "center",
+										justifyContent: "center",
+										fontWeight: "bold",
+										fontSize: "14px",
+										flexShrink: 0,
+									}}
+								>
+									{item.type === "open" ? "#" : "🔒"}
+								</div>
+								<div style={{ minWidth: 0, flex: 1 }}>
+									<div
+										style={{
+											fontWeight: "bold",
+											fontSize: "13px",
+											color: "#111",
+											whiteSpace: "nowrap",
+											overflow: "hidden",
+											textOverflow: "ellipsis",
+										}}
+									>
+										{item.title}
+									</div>
+									<div style={{ fontSize: "11px", color: "#888" }}>
+										{item.type === "open" ? "オープンチャット" : "個人チャット"}
+									</div>
+								</div>
+							</div>
+						);
+					})}
+				</div>
+			</div>
 
 			{/* 右側：メインのトーク画面 */}
 			<div
@@ -378,7 +645,6 @@ function MainLayout() {
 					backgroundColor: "#7494c0",
 				}}
 			>
-				{/* トークヘッダー */}
 				<div
 					style={{
 						backgroundColor: "#273246",
@@ -422,7 +688,6 @@ function MainLayout() {
 					</button>
 				</div>
 
-				{/* メッセージ一覧エリア */}
 				<div
 					style={{
 						flex: 1,
@@ -434,7 +699,7 @@ function MainLayout() {
 					}}
 				>
 					{messages.map((message) => {
-						const isMe = message.user === name;
+						const isMe = message.user === mySenderLabel;
 						return (
 							<div
 								key={message.id}
@@ -480,7 +745,6 @@ function MainLayout() {
 					<div ref={messagesEndRef} />
 				</div>
 
-				{/* 画面下の入力フォーム */}
 				<form
 					style={{
 						backgroundColor: "#ffffff",
@@ -503,7 +767,7 @@ function MainLayout() {
 						const chatMessage: ChatMessage = {
 							id: nanoid(8),
 							content: text,
-							user: name,
+							user: mySenderLabel,
 							role: "user",
 						};
 						setMessages((prev) => [...prev, chatMessage]);
@@ -558,12 +822,25 @@ function MainLayout() {
 	);
 }
 
-createRoot(document.getElementById("root")!).render(
-	<BrowserRouter>
-		<Routes>
-			<Route path="/" element={<Navigate to="/open-zatsudan" />} />
-			<Route path="/:room" element={<MainLayout />} />
-			<Route path="*" element={<Navigate to="/open-zatsudan" />} />
-		</Routes>
-	</BrowserRouter>,
-);
+function AppWrapper() {
+	const { user, loginUser, logoutUser } = useAuth();
+
+	if (!user) {
+		return <AuthScreen onLogin={loginUser} />;
+	}
+
+	return (
+		<BrowserRouter>
+			<Routes>
+				<Route path="/" element={<Navigate to="/open-zatsudan" />} />
+				<Route
+					path="/:room"
+					element={<MainLayout user={user} onLogout={logoutUser} />}
+				/>
+				<Route path="*" element={<Navigate to="/open-zatsudan" />} />
+			</Routes>
+		</BrowserRouter>
+	);
+}
+
+createRoot(document.getElementById("root")!).render(<AppWrapper />);
