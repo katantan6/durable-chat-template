@@ -1105,4 +1105,43 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						style={{ flex: 1, minWidth: 0, margin: 0, borderRadius: "20px", backgroundColor: "#262932", color: "#ffffff", border: "1px solid #3a3f4d", padding: "8px 14px", fontSize: "16px", height: "38px" }}
 					/>
 					<button
-						type="submit"
+												type="submit"
+						style={{ margin: 0, backgroundColor: "#ffffff", color: "#111111", border: "none", borderRadius: "20px", padding: "0 14px", height: "38px", fontWeight: "bold", fontSize: "13px", cursor: "pointer", lineHeight: "38px", flexShrink: 0 }}
+					>
+						送信
+					</button>
+				</form>
+			</div>
+		</div>
+	);
+}
+
+function AppWrapper() {
+	const { user, loginUser, logoutUser, hasAgreedTerms, acceptTerms } = useAuth();
+
+	if (!user) {
+		return (
+			<AuthScreen
+				onLogin={loginUser}
+				hasAgreedTerms={hasAgreedTerms}
+				onAcceptTerms={acceptTerms}
+			/>
+		);
+	}
+
+	return (
+		<>
+			{!hasAgreedTerms && <TermsModal onAccept={acceptTerms} />}
+			<BrowserRouter>
+				<Routes>
+					<Route path="/" element={<Navigate to="/open-zatsudan-v2" />} />
+					<Route path="/:room" element={<MainLayout user={user} onLogout={logoutUser} />} />
+					<Route path="*" element={<Navigate to="/open-zatsudan-v2" />} />
+				</Routes>
+			</BrowserRouter>
+		</>
+	);
+}
+
+createRoot(document.getElementById("root")!).render(<AppWrapper />);
+
