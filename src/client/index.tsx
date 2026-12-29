@@ -20,6 +20,7 @@ type RichChatMessage = ChatMessage & {
 	replyTo?: ReplyInfo;
 	imageUrl?: string;
 	expiresAt?: number;
+	readBy?: string[];
 };
 type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
@@ -477,6 +478,8 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const inputRef = useRef<HTMLInputElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
+	const mySenderLabel = `${user.nickname} (@${user.id})`;
+
 	useEffect(() => {
 		const onResize = () => {
 			const compact = window.innerWidth < 768;
@@ -520,6 +523,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			content: unpacked.text,
 			replyTo: unpacked.replyTo,
 			imageUrl: unpacked.imageUrl,
+			readBy: Array.isArray(msg.readBy) ? msg.readBy : [],
 		};
 	};
 
@@ -564,6 +568,18 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				return;
 			}
 
+			// 既読人数が更新されたときのリアルタイム反映
+			if (data.type === "read_update" && Array.isArray(data.updates)) {
+				const map = new Map<string, string[]>();
+				data.updates.forEach((u: { id: string; readBy: string[] }) => {
+					map.set(u.id, u.readBy);
+				});
+				setMessages((prev) =>
+					prev.map((m) => (map.has(m.id) ? { ...m, readBy: map.get(m.id) } : m)),
+				);
+				return;
+			}
+
 			if (data.type === "delete_msg") {
 				setMessages((prev) => prev.filter((m) => m.id !== data.id));
 				return;
@@ -590,6 +606,23 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			}
 		},
 	});
+
+	// 自分以外の未読メッセージが表示されたら自動で既読通知を送る
+	useEffect(() => {
+		if (socket.readyState !== WebSocket.OPEN) return;
+		const hasUnread = messages.some(
+			(m) => m.user !== mySenderLabel && !(m.readBy || []).includes(user.id),
+		);
+		if (hasUnread) {
+			socket.send(
+				JSON.stringify({
+					type: "mark_read",
+					readerId: user.id,
+					readerLabel: mySenderLabel,
+				}),
+			);
+		}
+	}, [messages, socket.readyState, user.id, mySenderLabel]);
 	useEffect(() => {
 		if (room) {
 			setMessages([]);
@@ -618,8 +651,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			el.scrollTop = el.scrollHeight;
 		}
 	}, [messages]);
-
-	const mySenderLabel = `${user.nickname} (@${user.id})`;
 
 	const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
@@ -653,6 +684,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					replyTo: currentReply || undefined,
 					imageUrl: compressedDataUrl,
 					expiresAt,
+					readBy: [],
 				},
 			]);
 
@@ -665,6 +697,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					role: "user",
 					timestamp,
 					expiresAt,
+					readBy: [],
 				}),
 			);
 		} catch {
@@ -926,6 +959,8 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					{messages.map((message) => {
 						const isMe = message.user === mySenderLabel;
 						const isMenuOpen = openMenuId === message.id;
+						const readCount = (message.readBy || []).filter((id) => id !== user.id).length;
+
 						return (
 							<div key={message.id} style={{ display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start" }}>
 								{!isMe && (
@@ -966,7 +1001,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 										{message.content && <div>{message.content}</div>}
 									</div>
 
-									<div style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start", gap: "2px", flexShrink: 0 }}>
+									<div style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start", gap: "1px", flexShrink: 0 }}>
 										<button
 											type="button"
 											onClick={(e) => {
@@ -1017,6 +1052,12 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 											</div>
 										)}
 
+										{isMe && readCount > 0 && (
+											<div style={{ fontSize: "10px", color: "#ffffff", fontWeight: "bold", whiteSpace: "nowrap" }}>
+												既読 {readCount}
+											</div>
+										)}
+
 										{message.timestamp && (
 											<div style={{ fontSize: "10px", color: "#7c828f", whiteSpace: "nowrap" }}>
 												{message.timestamp}
@@ -1064,7 +1105,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 						setMessages((prev) => [
 							...prev,
-							{ id, content: text, user: mySenderLabel, role: "user", timestamp, replyTo: currentReply || undefined, expiresAt },
+							{ id, content: text, user: mySenderLabel, role: "user", timestamp, replyTo: currentReply || undefined, expiresAt, readBy: [] },
 						]);
 
 						socket.send(
@@ -1076,6 +1117,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 								role: "user",
 								timestamp,
 								expiresAt,
+								readBy: [],
 							}),
 						);
 					}}
@@ -1105,7 +1147,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						style={{ flex: 1, minWidth: 0, margin: 0, borderRadius: "20px", backgroundColor: "#262932", color: "#ffffff", border: "1px solid #3a3f4d", padding: "8px 14px", fontSize: "16px", height: "38px" }}
 					/>
 					<button
-												type="submit"
+						type="submit"
 						style={{ margin: 0, backgroundColor: "#ffffff", color: "#111111", border: "none", borderRadius: "20px", padding: "0 14px", height: "38px", fontWeight: "bold", fontSize: "13px", cursor: "pointer", lineHeight: "38px", flexShrink: 0 }}
 					>
 						送信
@@ -1144,4 +1186,3 @@ function AppWrapper() {
 }
 
 createRoot(document.getElementById("root")!).render(<AppWrapper />);
-
