@@ -67,7 +67,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 		setLoading(true);
 
 		try {
-			const res = await fetch("/api/auth", {
+			const res = await fetch("/user-gate", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -77,19 +77,24 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 					nickname,
 				}),
 			});
-			const data = (await res.json()) as {
-				ok: boolean;
-				user?: UserAccount;
-				error?: string;
-			};
+			const text = await res.text();
+			let data: { ok?: boolean; user?: UserAccount; error?: string } = {};
+			try {
+				data = JSON.parse(text);
+			} catch {
+				setError(`通信エラー (ステータス ${res.status}): ${text.slice(0, 80)}`);
+				setLoading(false);
+				return;
+			}
 
 			if (!data.ok || !data.user) {
 				setError(data.error || "エラーが発生しました");
 			} else {
 				onLogin(data.user);
 			}
-		} catch {
-			setError("サーバーに接続できませんでした");
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			setError(`接続に失敗しました: ${msg}`);
 		} finally {
 			setLoading(false);
 		}
@@ -152,6 +157,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 							fontSize: "12px",
 							marginBottom: "14px",
 							textAlign: "center",
+							wordBreak: "break-word",
 						}}
 					>
 						{error}
@@ -292,9 +298,8 @@ function useRoomHistory(userId: string) {
 		return DEFAULT_OPEN_CHATS;
 	});
 
-	// 初回読み込み時にD1データベースから自分のトーク履歴を同期
 	useEffect(() => {
-		fetch(`/api/rooms?userId=${encodeURIComponent(userId)}`)
+		fetch(`/room-sync?userId=${encodeURIComponent(userId)}`)
 			.then((res) => res.json())
 			.then((data: { rooms?: RoomItem[] }) => {
 				if (data.rooms && data.rooms.length > 0) {
@@ -330,8 +335,7 @@ function useRoomHistory(userId: string) {
 			return updated;
 		});
 
-		// D1データベースにも参加履歴を保存
-		fetch("/api/rooms", {
+		fetch("/room-sync", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ userId, roomId, title, type }),
@@ -456,7 +460,6 @@ function MainLayout({
 				overflow: "hidden",
 			}}
 		>
-			{/* 左側：トーク一覧サイドバー */}
 			<div
 				style={{
 					width: "280px",
@@ -635,7 +638,6 @@ function MainLayout({
 				</div>
 			</div>
 
-			{/* 右側：メインのトーク画面 */}
 			<div
 				style={{
 					flex: 1,
@@ -698,6 +700,10 @@ function MainLayout({
 						gap: "12px",
 					}}
 				>
+					{messages.map((message) => {
+						const isMe = message.user === mySenderLabel;
+						return (
+							<div
 					{messages.map((message) => {
 						const isMe = message.user === mySenderLabel;
 						return (
