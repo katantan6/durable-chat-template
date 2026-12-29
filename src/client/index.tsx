@@ -459,28 +459,53 @@ function AuthScreen({
 }
 function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => void }) {
 	const storageKey = `chat_room_history_${user.id}`;
+	const storageKey = `chat_room_history_v3_${user.id}`;
+	const deletedKey = `chat_deleted_rooms_${user.id}`;
+
+	const getDeletedIds = (): Set<string> => {
+		try {
+			const raw = localStorage.getItem(deletedKey);
+			return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+		} catch {
+			return new Set();
+		}
+	};
+
 	const normalizeRooms = (list: RoomItem[]): RoomItem[] => {
+		const deleted = getDeletedIds();
 		const map = new Map<string, RoomItem>();
-		DEFAULT_OPEN_CHATS.forEach((r) => map.set(r.id, r));
+		const seenTitles = new Set<string>();
+
+		DEFAULT_OPEN_CHATS.forEach((r) => {
+			map.set(r.id, r);
+			seenTitles.add(r.title);
+		});
+
 		list.forEach((r) => {
-			if (!r || !r.id) return;
+			if (!r || !r.id || r.id === "undefined" || r.title === "undefined") return;
+			if (deleted.has(r.id)) return;
+			if (r.type === "open" && !map.has(r.id) && seenTitles.has(r.title)) return;
+
 			const existing = map.get(r.id);
 			map.set(r.id, {
 				...r,
 				title: r.id === NOTICE_ROOM_ID ? "📢 運営からのお知らせ" : r.title,
 				key: r.key || existing?.key,
 			});
+			seenTitles.add(r.title);
 		});
 		return Array.from(map.values());
 	};
 
 	const [rooms, setRooms] = useState<RoomItem[]>(() => {
 		try {
+			localStorage.removeItem(`chat_room_history_${user.id}`);
 			const saved = localStorage.getItem(storageKey);
 			if (saved) return normalizeRooms(JSON.parse(saved) as RoomItem[]);
 		} catch {}
 		return DEFAULT_OPEN_CHATS;
 	});
+	
 	const [messages, setMessages] = useState<RichChatMessage[]>([]);
 	const [replyingTo, setReplyingTo] = useState<ReplyInfo | null>(null);
 	const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -787,10 +812,14 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		navigate(`/${newId}#k=${newKey}`);
 	};
 
-	const handleDeleteRoom = (e: React.MouseEvent, targetRoomId: string) => {
+		const handleDeleteRoom = (e: React.MouseEvent, targetRoomId: string) => {
 		e.stopPropagation();
 		if (targetRoomId === NOTICE_ROOM_ID) return;
 		if (!window.confirm("このトークルームを一覧から削除しますか？")) return;
+
+		const deleted = getDeletedIds();
+		deleted.add(targetRoomId);
+		localStorage.setItem(deletedKey, JSON.stringify(Array.from(deleted)));
 
 		setRooms((prev) => {
 			const updated = prev.filter((r) => r.id !== targetRoomId);
@@ -807,7 +836,9 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			}),
 		);
 
-		if (room === targetRoomId) navigate("/open-zatsudan-v2");
+		if (room === targetRoomId) {
+			navigate("/open-zatsudan-v2");
+		}
 	};
 
 	const displayRoomName = savedRoomObj
