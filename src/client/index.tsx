@@ -15,11 +15,17 @@ import { nanoid } from "nanoid";
 import type { ChatMessage } from "../shared";
 
 type ReplyInfo = { user: string; text: string };
-type RichChatMessage = ChatMessage & { timestamp?: string; replyTo?: ReplyInfo };
+type RichChatMessage = ChatMessage & {
+	timestamp?: string;
+	replyTo?: ReplyInfo;
+	imageUrl?: string;
+	expiresAt?: number;
+};
 type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
 
 const TERMS_VERSION = "v1_2026";
+const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 
 const DEFAULT_OPEN_CHATS: RoomItem[] = [
 	{ id: "open-zatsudan-v2", title: "みんなの雑談広場", type: "open" },
@@ -53,7 +59,12 @@ async function encryptText(plain: string, secret: string): Promise<string> {
 		const combined = new Uint8Array(iv.length + cipher.byteLength);
 		combined.set(iv, 0);
 		combined.set(new Uint8Array(cipher), iv.length);
-		return "ENC:" + btoa(String.fromCharCode(...combined));
+		let binary = "";
+		const chunk = 8192;
+		for (let i = 0; i < combined.length; i += chunk) {
+			binary += String.fromCharCode(...combined.subarray(i, i + chunk));
+		}
+		return "ENC:" + btoa(binary);
 	} catch {
 		return plain;
 	}
@@ -75,21 +86,56 @@ async function decryptText(cipherText: string, secret: string): Promise<string> 
 	}
 }
 
+// 画像をブラウザ内で軽量JPEG（最大幅720px）に圧縮する関数
+function compressImageFile(file: File): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => {
+			const img = new Image();
+			img.onload = () => {
+				const maxW = 720;
+				const scale = img.width > maxW ? maxW / img.width : 1;
+				const canvas = document.createElement("canvas");
+				canvas.width = Math.round(img.width * scale);
+				canvas.height = Math.round(img.height * scale);
+				const ctx = canvas.getContext("2d");
+				if (!ctx) return reject(new Error("canvas error"));
+				ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+				resolve(canvas.toDataURL("image/jpeg", 0.72));
+			};
+			img.onerror = reject;
+			img.src = reader.result as string;
+		};
+		reader.onerror = reject;
+		reader.readAsDataURL(file);
+	});
+}
+
 async function packEncryptedPayload(
 	text: string,
 	replyTo: ReplyInfo | null,
+	imageUrl: string | undefined,
 	secret: string,
 ): Promise<string> {
-	const payload = replyTo ? JSON.stringify({ t: text, r: replyTo }) : text;
+	if (!replyTo && !imageUrl) return encryptText(text, secret);
+	const payload = JSON.stringify({ t: text, r: replyTo || undefined, img: imageUrl });
 	return encryptText(payload, secret);
 }
 
-function unpackDecryptedPayload(plain: string): { text: string; replyTo?: ReplyInfo } {
+function unpackDecryptedPayload(plain: string): {
+	text: string;
+	replyTo?: ReplyInfo;
+	imageUrl?: string;
+} {
 	if (plain.startsWith('{"t":')) {
 		try {
-			const parsed = JSON.parse(plain) as { t?: string; r?: ReplyInfo };
+			const parsed = JSON.parse(plain) as {
+				t?: string;
+				r?: ReplyInfo;
+				img?: string;
+			};
 			if (typeof parsed.t === "string") {
-				return { text: parsed.t, replyTo: parsed.r };
+				return { text: parsed.t, replyTo: parsed.r, imageUrl: parsed.img };
 			}
 		} catch {}
 	}
@@ -121,24 +167,24 @@ function TermsModal({ onAccept }: { onAccept: () => void }) {
 					</div>
 					<div>
 						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第1条：本サービスについて】</div>
-						<div>VaultChatは、利用者同士がリアルタイムにメッセージ交換を行うためのプライベートチャットツールです。</div>
+						<div>VaultChatは、利用者同士がリアルタイムにメッセージや画像を交換するためのプライベートチャットツールです。</div>
 					</div>
 					<div>
-						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第2条：プライバシーと暗号化】</div>
-						<div>1. パスワードは利用者の端末内で暗号化（ハッシュ化）された後に送信・保存されるため、運営者を含む第三者が元のパスワードを知ることはできません。</div>
-						<div>2. チャット内容はエンドツーエンド暗号化（E2EE）により保護されており、招待URLの暗号鍵を持たない運営者や第三者が会話内容を閲覧・復元することはできません。</div>
-						<div>3. ログイン状態やトーク履歴の一部は、利便性向上のため利用者の端末（ブラウザ）内に保存されます。</div>
+						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第2条：プライバシーと暗号化・自動消去】</div>
+						<div>1. パスワードは端末内で暗号化（ハッシュ化）された後に送信・保存されるため、運営者を含む第三者が元のパスワードを知ることはできません。</div>
+						<div>2. チャット内容や送信された画像はエンドツーエンド暗号化（E2EE）により保護されており、暗号鍵を持たない運営者や第三者が内容を閲覧することはできません。</div>
+						<div>3. 送信された画像はプライバシー保護と容量管理のため、送信から約2時間後に自動消去されます。</div>
 					</div>
 					<div>
 						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第3条：禁止事項】</div>
 						<div>利用者は以下の行為を行ってはなりません。</div>
 						<div>・他者への誹謗中傷、嫌がらせ、プライバシー侵害行為</div>
-						<div>・法令や公序良俗に違反する内容の送信</div>
+						<div>・法令や公序良俗に違反する画像・文章の送信</div>
 						<div>・他者へのなりすましや不正アクセス、サーバーに過度な負荷をかける行為</div>
 					</div>
 					<div>
 						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第4条：免責事項】</div>
-						<div>1. 運営者は、本サービスのシステム障害、メンテナンス、または仕様変更によるデータ消失や利用不能について一切の責任を負いません。</div>
+						<div>1. 運営者は、システム障害、メンテナンス、または自動消去仕様によるデータ消失について一切の責任を負いません。</div>
 						<div>2. パスワードや秘密部屋の暗号鍵付きURLを紛失した場合、暗号化の仕様上、運営者側での復旧はできません。</div>
 					</div>
 				</div>
@@ -421,6 +467,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const [messages, setMessages] = useState<RichChatMessage[]>([]);
 	const [replyingTo, setReplyingTo] = useState<ReplyInfo | null>(null);
 	const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+	const [sendingImg, setSendingImg] = useState(false);
 	const [copied, setCopied] = useState(false);
 	const [targetUserId, setTargetUserId] = useState("");
 	const { room } = useParams();
@@ -428,6 +475,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const navigate = useNavigate();
 	const listContainerRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
+	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	const hashKey = new URLSearchParams(location.hash.replace(/^#/, "")).get("k");
 	const savedRoomObj = rooms.find((r) => r.id === room);
@@ -443,10 +491,27 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		}
 	}, [room, hashKey]);
 
+	// 2時間経過した画像を画面上から自動的に消す定期タイマー（30秒ごとチェック）
+	useEffect(() => {
+		const timer = setInterval(() => {
+			const now = Date.now();
+			setMessages((prev) => {
+				const filtered = prev.filter((m) => !m.expiresAt || m.expiresAt > now);
+				return filtered.length !== prev.length ? filtered : prev;
+			});
+		}, 30000);
+		return () => clearInterval(timer);
+	}, []);
+
 	const decryptMessageItem = async (msg: RichChatMessage): Promise<RichChatMessage> => {
 		const plain = await decryptText(msg.content, roomSecret);
 		const unpacked = unpackDecryptedPayload(plain);
-		return { ...msg, content: unpacked.text, replyTo: unpacked.replyTo };
+		return {
+			...msg,
+			content: unpacked.text,
+			replyTo: unpacked.replyTo,
+			imageUrl: unpacked.imageUrl,
+		};
 	};
 
 	const socket = usePartySocket({
@@ -497,6 +562,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 			if (data.type === "add") {
 				const dec = await decryptMessageItem(data as RichChatMessage);
+				if (dec.expiresAt && dec.expiresAt <= Date.now()) return;
 				setMessages((prev) => {
 					const idx = prev.findIndex((m) => m.id === dec.id);
 					if (idx === -1) return [...prev, dec];
@@ -506,7 +572,10 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				const dec = await decryptMessageItem(data as RichChatMessage);
 				setMessages((prev) => prev.map((m) => (m.id === dec.id ? dec : m)));
 			} else if (data.type === "all") {
-				const list = (data.messages || []) as RichChatMessage[];
+				const now = Date.now();
+				const list = ((data.messages || []) as RichChatMessage[]).filter(
+					(m) => !m.expiresAt || m.expiresAt > now,
+				);
 				const decList = await Promise.all(list.map(decryptMessageItem));
 				setMessages(decList);
 			}
@@ -541,6 +610,62 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		}
 	}, [messages]);
 
+	const mySenderLabel = `${user.nickname} (@${user.id})`;
+
+	// 画像を選択して暗号化＆2時間期限付きで送信する関数
+	const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+		const file = e.target.files?.[0];
+		e.target.value = "";
+		if (!file) return;
+
+		setSendingImg(true);
+		try {
+			const compressedDataUrl = await compressImageFile(file);
+			const id = nanoid(8);
+			const timestamp = formatNowDateTime();
+			const expiresAt = Date.now() + TWO_HOURS_MS;
+			const currentReply = replyingTo;
+			setReplyingTo(null);
+
+			const encryptedContent = await packEncryptedPayload(
+				"",
+				currentReply,
+				compressedDataUrl,
+				roomSecret,
+			);
+
+			setMessages((prev) => [
+				...prev,
+				{
+					id,
+					content: "",
+					user: mySenderLabel,
+					role: "user",
+					timestamp,
+					replyTo: currentReply || undefined,
+					imageUrl: compressedDataUrl,
+					expiresAt,
+				},
+			]);
+
+			socket.send(
+				JSON.stringify({
+					type: "add",
+					id,
+					content: encryptedContent,
+					user: mySenderLabel,
+					role: "user",
+					timestamp,
+					expiresAt,
+				}),
+			);
+		} catch {
+			alert("画像の読み込みに失敗しました。別の画像でお試しください。");
+		} finally {
+			setSendingImg(false);
+		}
+	};
+
 	const handleUnsendMessage = (msgId: string) => {
 		setOpenMenuId(null);
 		if (!window.confirm("このメッセージの送信を取り消しますか？（全員の画面から削除されます）")) return;
@@ -550,13 +675,13 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 	const handleSelectReply = (msg: RichChatMessage) => {
 		setOpenMenuId(null);
+		const summary = msg.imageUrl ? "📷 [画像]" : msg.content;
 		setReplyingTo({
 			user: msg.user,
-			text: msg.content.length > 40 ? msg.content.slice(0, 40) + "..." : msg.content,
+			text: summary.length > 40 ? summary.slice(0, 40) + "..." : summary,
 		});
 		inputRef.current?.focus();
 	};
-
 	const handleStartDirectChat = (e: React.FormEvent) => {
 		e.preventDefault();
 		const target = targetUserId.trim();
@@ -648,7 +773,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		setTimeout(() => setCopied(false), 2000);
 	};
 
-	const mySenderLabel = `${user.nickname} (@${user.id})`;
 	return (
 		<div
 			onClick={() => setOpenMenuId(null)}
@@ -754,7 +878,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						{copied ? "鍵付きURLをコピー！" : "招待URLをコピー"}
 					</button>
 				</div>
-
 				<div ref={listContainerRef} style={{ flex: 1, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "12px", backgroundColor: "#0f1115" }}>
 					{messages.map((message) => {
 						const isMe = message.user === mySenderLabel;
@@ -772,7 +895,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 											backgroundColor: isMe ? "#ffffff" : "#262932",
 											color: isMe ? "#111111" : "#f5f5f5",
 											border: isMe ? "none" : "1px solid #353945",
-											padding: "10px 14px",
+											padding: message.imageUrl && !message.content ? "8px" : "10px 14px",
 											borderRadius: "18px",
 											borderTopRightRadius: isMe ? "4px" : "18px",
 											borderTopLeftRadius: isMe ? "18px" : "4px",
@@ -789,7 +912,19 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 												</div>
 											</div>
 										)}
-										<div>{message.content}</div>
+										{message.imageUrl && (
+											<div>
+												<img
+													src={message.imageUrl}
+													alt="暗号化画像"
+													style={{ maxWidth: "240px", maxHeight: "260px", borderRadius: "12px", display: "block", objectFit: "cover" }}
+												/>
+												<div style={{ fontSize: "10px", color: isMe ? "#666" : "#9aa0ac", marginTop: "4px", textAlign: "right" }}>
+													⏳ 送信から2時間で自動消去
+												</div>
+											</div>
+										)}
+										{message.content && <div>{message.content}</div>}
 									</div>
 
 									<div style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start", gap: "2px", flexShrink: 0 }}>
@@ -854,6 +989,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						);
 					})}
 				</div>
+
 				{replyingTo && (
 					<div style={{ backgroundColor: "#1d2028", borderTop: "1px solid #2c303a", padding: "6px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "#e0e0e0", flexShrink: 0 }}>
 						<div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -884,7 +1020,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 						const id = nanoid(8);
 						const timestamp = formatNowDateTime();
-						const encryptedContent = await packEncryptedPayload(text, currentReply, roomSecret);
+						const encryptedContent = await packEncryptedPayload(text, currentReply, undefined, roomSecret);
 
 						setMessages((prev) => [
 							...prev,
@@ -903,6 +1039,22 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						);
 					}}
 				>
+					<input
+						ref={fileInputRef}
+						type="file"
+						accept="image/*"
+						onChange={handleImageSelect}
+						style={{ display: "none" }}
+					/>
+					<button
+						type="button"
+						disabled={sendingImg}
+						onClick={() => fileInputRef.current?.click()}
+						title="画像を送信（2時間で自動消去）"
+						style={{ margin: 0, backgroundColor: "#262932", color: "#ffffff", border: "1px solid #3a3f4d", borderRadius: "50%", width: "40px", height: "40px", fontSize: "16px", cursor: "pointer", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}
+					>
+						{sendingImg ? "…" : "📷"}
+					</button>
 					<input
 						ref={inputRef}
 						type="text"
