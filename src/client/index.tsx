@@ -18,7 +18,6 @@ type RichChatMessage = ChatMessage & { timestamp?: string };
 type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
 
-// 真っ新な新しい部屋ID（過去のチャットが空っぽの状態）
 const DEFAULT_OPEN_CHATS: RoomItem[] = [
 	{ id: "open-zatsudan-v2", title: "みんなの雑談広場", type: "open" },
 	{ id: "open-game-v2", title: "ゲーム・趣味トーク", type: "open" },
@@ -133,10 +132,23 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
 		setError("");
+
+		if (authSocket.readyState !== WebSocket.OPEN) {
+			setLoading(true);
+			setTimeout(() => {
+				if (authSocket.readyState !== WebSocket.OPEN) {
+					setLoading(false);
+					setError("通信が混み合っています。もう一度押してください");
+				}
+			}, 2500);
+			return;
+		}
+
 		setLoading(true);
 		const reqId = nanoid(8);
 		pendingReqId.current = reqId;
 		const safePassword = await clientHash(password);
+
 		authSocket.send(
 			JSON.stringify({
 				type: "auth",
@@ -147,6 +159,13 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 				nickname,
 			}),
 		);
+
+		setTimeout(() => {
+			setLoading((prev) => {
+				if (prev) setError("応答が遅延しています。もう一度お試しください");
+				return false;
+			});
+		}, 3000);
 	};
 
 	return (
@@ -207,9 +226,9 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 					<button
 						type="submit"
 						disabled={loading}
-						style={{ marginTop: "6px", marginBottom: 0, backgroundColor: "#06c755", color: "#fff", border: "none", borderRadius: "8px", padding: "12px", fontWeight: "bold", fontSize: "15px", cursor: "pointer" }}
+						style={{ marginTop: "6px", marginBottom: 0, backgroundColor: loading ? "#88d8a8" : "#06c755", color: "#fff", border: "none", borderRadius: "8px", padding: "12px", fontWeight: "bold", fontSize: "15px", cursor: "pointer" }}
 					>
-						{loading ? "暗号化通信中..." : isRegister ? "アカウントを作成して開始" : "ログイン"}
+						{loading ? "接続中..." : isRegister ? "アカウントを作成して開始" : "ログイン"}
 					</button>
 				</form>
 
@@ -219,6 +238,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 						onClick={() => {
 							setIsRegister(!isRegister);
 							setError("");
+							setLoading(false);
 						}}
 						style={{ background: "none", border: "none", color: "#273246", textDecoration: "underline", fontSize: "13px", cursor: "pointer", margin: 0 }}
 					>
@@ -229,7 +249,6 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 		</div>
 	);
 }
-
 function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => void }) {
 	const storageKey = `chat_room_history_${user.id}`;
 	const [rooms, setRooms] = useState<RoomItem[]>(() => {
@@ -324,6 +343,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			}
 		},
 	});
+
 	useEffect(() => {
 		if (room) {
 			setMessages([]);
@@ -415,7 +435,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	};
 
 	const mySenderLabel = `${user.nickname} (@${user.id})`;
-
 	return (
 		<div style={{ display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#7494c0", fontFamily: "sans-serif", boxShadow: "0 0 25px rgba(0,0,0,0.25)", overflow: "hidden" }}>
 			<div style={{ width: "280px", flexShrink: 0, backgroundColor: "#ffffff", borderRight: "1px solid #dcdcdc", display: "flex", flexDirection: "column", height: "100%" }}>
