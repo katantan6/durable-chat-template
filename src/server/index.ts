@@ -5,7 +5,7 @@ import {
 	routePartykitRequest,
 } from "partyserver";
 
-import type { ChatMessage, Message } from "../shared";
+import type { ChatMessage } from "../shared";
 
 interface AppEnv extends Env {
 	DB: D1Database;
@@ -193,14 +193,12 @@ export class Chat extends Server<AppEnv> {
 				if (!this.env.DB || !userId) return;
 
 				if (parsed.action === "add") {
-					// すでにカスタム名が設定されていれば上書きしない
 					await this.env.DB.prepare(
 						`INSERT INTO user_rooms (user_id, room_id, room_title, room_type, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (user_id, room_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP`,
 					)
 						.bind(userId, parsed.roomId, parsed.title, parsed.roomType)
 						.run();
 				} else if (parsed.action === "rename") {
-					// 部屋名を変更したときはタイトルを上書き保存
 					await this.env.DB.prepare(
 						`INSERT INTO user_rooms (user_id, room_id, room_title, room_type, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (user_id, room_id) DO UPDATE SET room_title = ?, updated_at = CURRENT_TIMESTAMP`,
 					)
@@ -211,6 +209,12 @@ export class Chat extends Server<AppEnv> {
 							parsed.roomType,
 							parsed.title,
 						)
+						.run();
+				} else if (parsed.action === "delete") {
+					await this.env.DB.prepare(
+						`DELETE FROM user_rooms WHERE user_id = ? AND room_id = ?`,
+					)
+						.bind(userId, parsed.roomId)
 						.run();
 				}
 
