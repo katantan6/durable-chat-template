@@ -18,10 +18,11 @@ type RichChatMessage = ChatMessage & { timestamp?: string };
 type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
 
+// 真っ新な新しい部屋ID（過去のチャットが空っぽの状態）
 const DEFAULT_OPEN_CHATS: RoomItem[] = [
-	{ id: "open-zatsudan", title: "みんなの雑談広場", type: "open" },
-	{ id: "open-game", title: "ゲーム・趣味トーク", type: "open" },
-	{ id: "open-soudan", title: "なんでも質問・相談室", type: "open" },
+	{ id: "open-zatsudan-v2", title: "みんなの雑談広場", type: "open" },
+	{ id: "open-game-v2", title: "ゲーム・趣味トーク", type: "open" },
+	{ id: "open-soudan-v2", title: "なんでも質問・相談室", type: "open" },
 ];
 
 async function clientHash(text: string): Promise<string> {
@@ -267,7 +268,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 	const socket = usePartySocket({
 		party: "chat",
-		room: room || "open-zatsudan",
+		room: room || "open-zatsudan-v2",
 		onOpen: () => {
 			if (room) {
 				const isOpen = room.startsWith("open-");
@@ -590,9 +591,9 @@ function AppWrapper() {
 	return (
 		<BrowserRouter>
 			<Routes>
-				<Route path="/" element={<Navigate to="/open-zatsudan" />} />
+				<Route path="/" element={<Navigate to="/open-zatsudan-v2" />} />
 				<Route path="/:room" element={<MainLayout user={user} onLogout={logoutUser} />} />
-				<Route path="*" element={<Navigate to="/open-zatsudan" />} />
+				<Route path="*" element={<Navigate to="/open-zatsudan-v2" />} />
 			</Routes>
 		</BrowserRouter>
 	);
