@@ -24,6 +24,13 @@
 			}
 		]
 	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "chat-db",
+			"database_id": "fb1b4edb-7b3a-44dc-853c-023610cbabb3"
+		}
+	],
 	"observability": {
 		"enabled": true
 	},
