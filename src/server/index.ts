@@ -85,22 +85,6 @@ export class Chat extends Server<AppEnv> {
 			const nickname = String(parsed.nickname || "").trim() || userId;
 
 			try {
-				if (!this.env.DB) {
-					connection.send(
-						JSON.stringify({
-							type: "auth_res",
-							reqId,
-							ok: false,
-							error: "DBバインディングが見つかりません",
-						}),
-					);
-					return;
-				}
-
-				await this.env.DB.prepare(
-					`CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, password TEXT NOT NULL, nickname TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`,
-				).run();
-
 				if (!userId || !password) {
 					connection.send(
 						JSON.stringify({
@@ -188,9 +172,6 @@ export class Chat extends Server<AppEnv> {
 			const userId = String(parsed.userId || "");
 			try {
 				if (!this.env.DB || !userId) return;
-				await this.env.DB.prepare(
-					`CREATE TABLE IF NOT EXISTS user_rooms (user_id TEXT NOT NULL, room_id TEXT NOT NULL, room_title TEXT NOT NULL, room_type TEXT NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (user_id, room_id))`,
-				).run();
 
 				if (parsed.action === "add") {
 					await this.env.DB.prepare(
