@@ -11,7 +11,10 @@ interface AppEnv extends Env {
 	DB: D1Database;
 }
 
-// パスワードを元に戻せない暗号文字列（SHA-256）に変換する関数
+interface RichChatMessage extends ChatMessage {
+	timestamp?: string;
+}
+
 async function hashPassword(password: string): Promise<string> {
 	const encoder = new TextEncoder();
 	const data = encoder.encode(password + "_chat_salt_2026");
@@ -23,20 +26,23 @@ async function hashPassword(password: string): Promise<string> {
 export class Chat extends Server<AppEnv> {
 	static options = { hibernate: true };
 
-	messages = [] as ChatMessage[];
+	messages = [] as RichChatMessage[];
 
-	broadcastMessage(message: Message, exclude?: string[]) {
+	broadcastMessage(message: unknown, exclude?: string[]) {
 		this.broadcast(JSON.stringify(message), exclude);
 	}
 
 	async onStart() {
 		this.ctx.storage.sql.exec(
-			`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user TEXT, role TEXT, content TEXT)`,
+			`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user TEXT, role TEXT, content TEXT, timestamp TEXT)`,
 		);
+		try {
+			this.ctx.storage.sql.exec(`ALTER TABLE messages ADD COLUMN timestamp TEXT`);
+		} catch {}
 
 		this.messages = this.ctx.storage.sql
 			.exec(`SELECT * FROM messages`)
-			.toArray() as ChatMessage[];
+			.toArray() as RichChatMessage[];
 	}
 
 	onConnect(connection: Connection) {
@@ -44,11 +50,11 @@ export class Chat extends Server<AppEnv> {
 			JSON.stringify({
 				type: "all",
 				messages: this.messages,
-			} satisfies Message),
+			}),
 		);
 	}
 
-	saveMessage(message: ChatMessage) {
+	saveMessage(message: RichChatMessage) {
 		const existingMessage = this.messages.find((m) => m.id === message.id);
 		if (existingMessage) {
 			this.messages = this.messages.map((m) =>
@@ -58,13 +64,16 @@ export class Chat extends Server<AppEnv> {
 			this.messages.push(message);
 		}
 
+		const ts = message.timestamp || "";
 		this.ctx.storage.sql.exec(
-			`INSERT INTO messages (id, user, role, content) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET content = ?`,
+			`INSERT INTO messages (id, user, role, content, timestamp) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET content = ?, timestamp = ?`,
 			message.id,
 			message.user,
 			message.role,
 			message.content,
+			ts,
 			message.content,
+			ts,
 		);
 
 		try {
@@ -107,7 +116,6 @@ export class Chat extends Server<AppEnv> {
 				}
 
 				const hashedPassword = await hashPassword(password);
-
 				const existing = await this.env.DB.prepare(
 					`SELECT id, password, nickname FROM users WHERE id = ?`,
 				)
@@ -185,6 +193,14 @@ export class Chat extends Server<AppEnv> {
 				if (!this.env.DB || !userId) return;
 
 				if (parsed.action === "add") {
+					// すでにカスタム名が設定されていれば上書きしない
+					await this.env.DB.prepare(
+						`INSERT INTO user_rooms (user_id, room_id, room_title, room_type, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (user_id, room_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP`,
+					)
+						.bind(userId, parsed.roomId, parsed.title, parsed.roomType)
+						.run();
+				} else if (parsed.action === "rename") {
+					// 部屋名を変更したときはタイトルを上書き保存
 					await this.env.DB.prepare(
 						`INSERT INTO user_rooms (user_id, room_id, room_title, room_type, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (user_id, room_id) DO UPDATE SET room_title = ?, updated_at = CURRENT_TIMESTAMP`,
 					)
@@ -214,9 +230,9 @@ export class Chat extends Server<AppEnv> {
 			return;
 		}
 
-		this.broadcastMessage(parsed as unknown as Message);
+		this.broadcastMessage(parsed);
 		if (parsed.type === "add" || parsed.type === "update") {
-			this.saveMessage(parsed as unknown as ChatMessage);
+			this.saveMessage(parsed as unknown as RichChatMessage);
 		}
 	}
 }
