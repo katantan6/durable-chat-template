@@ -13,6 +13,7 @@ interface AppEnv extends Env {
 
 interface RichChatMessage extends ChatMessage {
 	timestamp?: string;
+	expiresAt?: number;
 }
 
 async function hashPassword(password: string): Promise<string> {
@@ -32,20 +33,47 @@ export class Chat extends Server<AppEnv> {
 		this.broadcast(JSON.stringify(message), exclude);
 	}
 
+	// 2時間経過して期限切れになった画像を掃除する関数
+	cleanupExpired() {
+		const now = Date.now();
+		const beforeCount = this.messages.length;
+		this.messages = this.messages.filter(
+			(m) => !m.expiresAt || m.expiresAt > now,
+		);
+		if (this.messages.length !== beforeCount) {
+			this.ctx.storage.sql.exec(
+				`DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?`,
+				now,
+			);
+			this.broadcastMessage({ type: "all", messages: this.messages });
+		}
+	}
+
 	async onStart() {
 		this.ctx.storage.sql.exec(
-			`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user TEXT, role TEXT, content TEXT, timestamp TEXT)`,
+			`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user TEXT, role TEXT, content TEXT, timestamp TEXT, expires_at INTEGER)`,
 		);
 		try {
 			this.ctx.storage.sql.exec(`ALTER TABLE messages ADD COLUMN timestamp TEXT`);
 		} catch {}
+		try {
+			this.ctx.storage.sql.exec(`ALTER TABLE messages ADD COLUMN expires_at INTEGER`);
+		} catch {}
 
-		this.messages = this.ctx.storage.sql
-			.exec(`SELECT * FROM messages`)
+		const now = Date.now();
+		this.ctx.storage.sql.exec(
+			`DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?`,
+			now,
+		);
+
+		const rows = this.ctx.storage.sql
+			.exec(`SELECT id, user, role, content, timestamp, expires_at as expiresAt FROM messages`)
 			.toArray() as RichChatMessage[];
+		this.messages = rows;
 	}
 
 	onConnect(connection: Connection) {
+		this.cleanupExpired();
 		connection.send(
 			JSON.stringify({
 				type: "all",
@@ -55,6 +83,7 @@ export class Chat extends Server<AppEnv> {
 	}
 
 	saveMessage(message: RichChatMessage) {
+		this.cleanupExpired();
 		const existingMessage = this.messages.find((m) => m.id === message.id);
 		if (existingMessage) {
 			this.messages = this.messages.map((m) =>
@@ -65,35 +94,55 @@ export class Chat extends Server<AppEnv> {
 		}
 
 		const ts = message.timestamp || "";
+		const exp = message.expiresAt ?? null;
 		this.ctx.storage.sql.exec(
-			`INSERT INTO messages (id, user, role, content, timestamp) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET content = ?, timestamp = ?`,
+			`INSERT INTO messages (id, user, role, content, timestamp, expires_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET content = ?, timestamp = ?, expires_at = ?`,
 			message.id,
 			message.user,
 			message.role,
 			message.content,
 			ts,
+			exp,
 			message.content,
 			ts,
+			exp,
 		);
 
-		try {
-			this.env.DB.prepare(
-				`INSERT INTO messages (id, room_id, user_id, sender_name, content) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET content = ?`,
-			)
-				.bind(
-					message.id,
-					this.name || "default",
-					message.user,
-					message.user,
-					message.content,
-					message.content,
+		// 画像（expiresAtあり）はD1の容量節約のため保存せず、文字メッセージのみD1に保存
+		if (!exp) {
+			try {
+				this.env.DB.prepare(
+					`INSERT INTO messages (id, room_id, user_id, sender_name, content) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET content = ?`,
 				)
-				.run();
-		} catch {}
+					.bind(
+						message.id,
+						this.name || "default",
+						message.user,
+						message.user,
+						message.content,
+						message.content,
+					)
+					.run();
+			} catch {}
+		}
 	}
 
 	async onMessage(connection: Connection, message: WSMessage) {
 		const parsed = JSON.parse(message as string) as Record<string, unknown>;
+
+		if (parsed.type === "delete_msg") {
+			const targetId = String(parsed.id || "");
+			if (!targetId) return;
+			this.messages = this.messages.filter((m) => m.id !== targetId);
+			this.ctx.storage.sql.exec(`DELETE FROM messages WHERE id = ?`, targetId);
+			try {
+				await this.env.DB.prepare(`DELETE FROM messages WHERE id = ?`)
+					.bind(targetId)
+					.run();
+			} catch {}
+			this.broadcastMessage({ type: "delete_msg", id: targetId });
+			return;
+		}
 
 		if (parsed.type === "auth") {
 			const reqId = String(parsed.reqId || "");
