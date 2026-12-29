@@ -76,7 +76,6 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 		setLoading(true);
 		const reqId = nanoid(8);
 		pendingReqId.current = reqId;
-
 		authSocket.send(
 			JSON.stringify({
 				type: "auth",
@@ -90,133 +89,56 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 	};
 
 	return (
-		<div
-			style={{
-				display: "flex",
-				alignItems: "center",
-				justifyContent: "center",
-				height: "100dvh",
-				backgroundColor: "#273246",
-				fontFamily: "sans-serif",
-				padding: "16px",
-			}}
-		>
-			<div
-				style={{
-					width: "100%",
-					maxWidth: "380px",
-					backgroundColor: "#ffffff",
-					borderRadius: "16px",
-					padding: "28px 24px",
-					boxShadow: "0 10px 30px rgba(0,0,0,0.3)",
-				}}
-			>
-				<div
-					style={{
-						textAlign: "center",
-						fontWeight: "bold",
-						fontSize: "22px",
-						color: "#06c755",
-						marginBottom: "6px",
-					}}
-				>
+		<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100dvh", backgroundColor: "#273246", fontFamily: "sans-serif", padding: "16px" }}>
+			<div style={{ width: "100%", maxWidth: "380px", backgroundColor: "#ffffff", borderRadius: "16px", padding: "28px 24px", boxShadow: "0 10px 30px rgba(0,0,0,0.3)" }}>
+				<div style={{ textAlign: "center", fontWeight: "bold", fontSize: "22px", color: "#06c755", marginBottom: "6px" }}>
 					LINE風チャット
 				</div>
-				<div
-					style={{
-						textAlign: "center",
-						fontSize: "13px",
-						color: "#666",
-						marginBottom: "20px",
-					}}
-				>
+				<div style={{ textAlign: "center", fontSize: "13px", color: "#666", marginBottom: "20px" }}>
 					{isRegister ? "新しいアカウントを作成します" : "アカウントにログイン"}
 				</div>
 
 				{error && (
-					<div
-						style={{
-							backgroundColor: "#ffecec",
-							color: "#d93025",
-							padding: "10px",
-							borderRadius: "8px",
-							fontSize: "12px",
-							marginBottom: "14px",
-							textAlign: "center",
-						}}
-					>
+					<div style={{ backgroundColor: "#ffecec", color: "#d93025", padding: "10px", borderRadius: "8px", fontSize: "12px", marginBottom: "14px", textAlign: "center" }}>
 						{error}
 					</div>
 				)}
 
-				<form
-					onSubmit={handleSubmit}
-					style={{ display: "flex", flexDirection: "column", gap: "12px" }}
-				>
+				<form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
 					<div>
-						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>
-							ログインID（半角英数字）
-						</label>
+						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>ログインID（半角英数字）</label>
 						<input
 							type="text"
 							required
 							placeholder="例: taro123"
 							value={id}
 							onChange={(e) => setId(e.target.value)}
-							style={{
-								width: "100%",
-								marginTop: "4px",
-								marginBottom: 0,
-								padding: "10px 12px",
-								borderRadius: "8px",
-								border: "1px solid #ccc",
-								fontSize: "14px",
-							}}
+							style={{ width: "100%", marginTop: "4px", marginBottom: 0, padding: "10px 12px", borderRadius: "8px", border: "1px solid #ccc", fontSize: "14px" }}
 						/>
 					</div>
 
 					<div>
-						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>
-							パスワード
-						</label>
+						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>パスワード</label>
 						<input
 							type="password"
 							required
 							placeholder="パスワードを入力"
 							value={password}
 							onChange={(e) => setPassword(e.target.value)}
-							style={{
-								width: "100%",
-								marginTop: "4px",
-								marginBottom: 0,
-								padding: "10px 12px",
-								borderRadius: "8px",
-								border: "1px solid #ccc",
-								fontSize: "14px",
-							}}
+							style={{ width: "100%", marginTop: "4px", marginBottom: 0, padding: "10px 12px", borderRadius: "8px", border: "1px solid #ccc", fontSize: "14px" }}
 						/>
 					</div>
 
 					{isRegister && (
 						<div>
-							<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>
-								チャットで表示する名前
-							</label>
+							<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>チャットで表示する名前</label>
 							<input
 								type="text"
 								required
 								placeholder="例: たろう"
 								value={nickname}
 								onChange={(e) => setNickname(e.target.value)}
-								style={{
-									width: "100%",
-									marginTop: "4px",
-									marginBottom: 0,
-									padding: "10px 12px",
-									borderRadius: "8px",
-									border: "1px solid #ccc",
-									fontSize: "14px",
-								}}
+								style={{ width: "100%", marginTop: "4px", marginBottom: 0, padding: "10px 12px", borderRadius: "8px", border: "1px solid #ccc", fontSize: "14px" }}
 							/>
 						</div>
 					)}
@@ -224,24 +146,9 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 					<button
 						type="submit"
 						disabled={loading}
-						style={{
-							marginTop: "6px",
-							marginBottom: 0,
-							backgroundColor: "#06c755",
-							color: "#fff",
-							border: "none",
-							borderRadius: "8px",
-							padding: "12px",
-							fontWeight: "bold",
-							fontSize: "15px",
-							cursor: "pointer",
-						}}
+						style={{ marginTop: "6px", marginBottom: 0, backgroundColor: "#06c755", color: "#fff", border: "none", borderRadius: "8px", padding: "12px", fontWeight: "bold", fontSize: "15px", cursor: "pointer" }}
 					>
-						{loading
-							? "通信中..."
-							: isRegister
-								? "アカウントを作成して開始"
-								: "ログイン"}
+						{loading ? "通信中..." : isRegister ? "アカウントを作成して開始" : "ログイン"}
 					</button>
 				</form>
 
@@ -252,33 +159,16 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 							setIsRegister(!isRegister);
 							setError("");
 						}}
-						style={{
-							background: "none",
-							border: "none",
-							color: "#273246",
-							textDecoration: "underline",
-							fontSize: "13px",
-							cursor: "pointer",
-							margin: 0,
-						}}
+						style={{ background: "none", border: "none", color: "#273246", textDecoration: "underline", fontSize: "13px", cursor: "pointer", margin: 0 }}
 					>
-						{isRegister
-							? "すでにアカウントをお持ちの方はこちら（ログイン）"
-							: "初めての方はこちら（新規アカウント作成）"}
+						{isRegister ? "すでにアカウントをお持ちの方はこちら（ログイン）" : "初めての方はこちら（新規アカウント作成）"}
 					</button>
 				</div>
 			</div>
 		</div>
 	);
 }
-
-function MainLayout({
-	user,
-	onLogout,
-}: {
-	user: UserAccount;
-	onLogout: () => void;
-}) {
+function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => void }) {
 	const storageKey = `chat_room_history_${user.id}`;
 	const [rooms, setRooms] = useState<RoomItem[]>(() => {
 		try {
@@ -301,9 +191,7 @@ function MainLayout({
 			if (room) {
 				const isOpen = room.startsWith("open-");
 				const defaultObj = DEFAULT_OPEN_CHATS.find((d) => d.id === room);
-				const title =
-					defaultObj?.title ||
-					(isOpen ? room.replace("open-", "") : decodeURIComponent(room));
+				const title = defaultObj?.title || (isOpen ? room.replace("open-", "") : decodeURIComponent(room));
 				socket.send(
 					JSON.stringify({
 						type: "sync_rooms",
@@ -339,9 +227,7 @@ function MainLayout({
 					return prev.map((m, i) => (i === idx ? message : m));
 				});
 			} else if (message.type === "update") {
-				setMessages((prev) =>
-					prev.map((m) => (m.id === message.id ? message : m)),
-				);
+				setMessages((prev) => prev.map((m) => (m.id === message.id ? message : m)));
 			} else if (message.type === "all") {
 				setMessages(message.messages);
 			}
@@ -378,10 +264,7 @@ function MainLayout({
 		const dmRoomId = `dm-${encodeURIComponent(pair)}`;
 		setRooms((prev) => {
 			if (prev.some((r) => r.id === dmRoomId)) return prev;
-			const updated: RoomItem[] = [
-				{ id: dmRoomId, title: `${target} との個人チャット`, type: "private" },
-				...prev,
-			];
+			const updated: RoomItem[] = [{ id: dmRoomId, title: `${target} との個人チャット`, type: "private" }, ...prev];
 			localStorage.setItem(storageKey, JSON.stringify(updated));
 			return updated;
 		});
@@ -405,103 +288,34 @@ function MainLayout({
 	const mySenderLabel = `${user.nickname} (@${user.id})`;
 
 	return (
-		<div				display: "flex",
-				height: "100dvh",
-				maxWidth: "960px",
-				margin: "0 auto",
-				backgroundColor: "#7494c0",
-				fontFamily: "sans-serif",
-				boxShadow: "0 0 25px rgba(0,0,0,0.25)",
-				overflow: "hidden",
-			}}
-		>
-			<div
-				style={{
-					width: "280px",
-					flexShrink: 0,
-					backgroundColor: "#ffffff",
-					borderRight: "1px solid #dcdcdc",
-					display: "flex",
-					flexDirection: "column",
-					height: "100%",
-				}}
-			>
-				<div
-					style={{
-						backgroundColor: "#273246",
-						color: "#ffffff",
-						padding: "12px 14px",
-						display: "flex",
-						justifyContent: "space-between",
-						alignItems: "center",
-					}}
-				>
+		<div style={{ display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#7494c0", fontFamily: "sans-serif", boxShadow: "0 0 25px rgba(0,0,0,0.25)", overflow: "hidden" }}>
+			<div style={{ width: "280px", flexShrink: 0, backgroundColor: "#ffffff", borderRight: "1px solid #dcdcdc", display: "flex", flexDirection: "column", height: "100%" }}>
+				<div style={{ backgroundColor: "#273246", color: "#ffffff", padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
 					<div style={{ minWidth: 0 }}>
-						<div style={{ fontWeight: "bold", fontSize: "15px" }}>
-							{user.nickname}
-						</div>
-						<div style={{ fontSize: "11px", color: "#aab4c8" }}>
-							ID: @{user.id}
-						</div>
+						<div style={{ fontWeight: "bold", fontSize: "15px" }}>{user.nickname}</div>
+						<div style={{ fontSize: "11px", color: "#aab4c8" }}>ID: @{user.id}</div>
 					</div>
 					<button
 						type="button"
 						onClick={onLogout}
-						style={{
-							backgroundColor: "#3b4a66",
-							color: "#fff",
-							border: "none",
-							borderRadius: "8px",
-							padding: "4px 8px",
-							fontSize: "11px",
-							cursor: "pointer",
-							margin: 0,
-						}}
+						style={{ backgroundColor: "#3b4a66", color: "#fff", border: "none", borderRadius: "8px", padding: "4px 8px", fontSize: "11px", cursor: "pointer", margin: 0 }}
 					>
 						ログアウト
 					</button>
 				</div>
 
-				<div
-					style={{
-						padding: "10px",
-						borderBottom: "1px solid #eee",
-						backgroundColor: "#f8f9fa",
-					}}
-				>
-					<form
-						onSubmit={handleStartDirectChat}
-						style={{ display: "flex", gap: "4px", marginBottom: "6px" }}
-					>
+				<div style={{ padding: "10px", borderBottom: "1px solid #eee", backgroundColor: "#f8f9fa" }}>
+					<form onSubmit={handleStartDirectChat} style={{ display: "flex", gap: "4px", marginBottom: "6px" }}>
 						<input
 							type="text"
 							placeholder="相手のログインIDを入力..."
 							value={targetUserId}
 							onChange={(e) => setTargetUserId(e.target.value)}
-							style={{
-								flex: 1,
-								margin: 0,
-								padding: "4px 8px",
-								borderRadius: "6px",
-								border: "1px solid #ccc",
-								fontSize: "12px",
-								height: "30px",
-							}}
+							style={{ flex: 1, margin: 0, padding: "4px 8px", borderRadius: "6px", border: "1px solid #ccc", fontSize: "12px", height: "30px" }}
 						/>
 						<button
 							type="submit"
-							style={{
-								margin: 0,
-								backgroundColor: "#06c755",
-								color: "#fff",
-								border: "none",
-								borderRadius: "6px",
-								padding: "0 10px",
-								fontWeight: "bold",
-								fontSize: "11px",
-								cursor: "pointer",
-								height: "30px",
-							}}
+							style={{ margin: 0, backgroundColor: "#06c755", color: "#fff", border: "none", borderRadius: "6px", padding: "0 10px", fontWeight: "bold", fontSize: "11px", cursor: "pointer", height: "30px" }}
 						>
 							トーク
 						</button>
@@ -509,18 +323,7 @@ function MainLayout({
 					<button
 						type="button"
 						onClick={() => navigate(`/private-${nanoid(8)}`)}
-						style={{
-							width: "100%",
-							margin: 0,
-							backgroundColor: "#ffffff",
-							color: "#273246",
-							border: "1px solid #ccc",
-							borderRadius: "6px",
-							padding: "5px",
-							fontWeight: "bold",
-							fontSize: "11px",
-							cursor: "pointer",
-						}}
+						style={{ width: "100%", margin: 0, backgroundColor: "#ffffff", color: "#273246", border: "1px solid #ccc", borderRadius: "6px", padding: "5px", fontWeight: "bold", fontSize: "11px", cursor: "pointer" }}
 					>
 						＋ 招待用グループ部屋を作る
 					</button>
@@ -533,45 +336,13 @@ function MainLayout({
 							<div
 								key={item.id}
 								onClick={() => navigate(`/${item.id}`)}
-								style={{
-									padding: "12px 14px",
-									borderBottom: "1px solid #f0f0f0",
-									backgroundColor: isSelected ? "#e8f3ff" : "#ffffff",
-									cursor: "pointer",
-									display: "flex",
-									alignItems: "center",
-									gap: "10px",
-								}}
+								style={{ padding: "12px 14px", borderBottom: "1px solid #f0f0f0", backgroundColor: isSelected ? "#e8f3ff" : "#ffffff", cursor: "pointer", display: "flex", alignItems: "center", gap: "10px" }}
 							>
-								<div
-									style={{
-										width: "36px",
-										height: "36px",
-										borderRadius: "50%",
-										backgroundColor:
-											item.type === "open" ? "#06c755" : "#4a658a",
-										color: "#fff",
-										display: "flex",
-										alignItems: "center",
-										justifyContent: "center",
-										fontWeight: "bold",
-										fontSize: "14px",
-										flexShrink: 0,
-									}}
-								>
+								<div style={{ width: "36px", height: "36px", borderRadius: "50%", backgroundColor: item.type === "open" ? "#06c755" : "#4a658a", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "14px", flexShrink: 0 }}>
 									{item.type === "open" ? "#" : "🔒"}
 								</div>
 								<div style={{ minWidth: 0, flex: 1 }}>
-									<div
-										style={{
-											fontWeight: "bold",
-											fontSize: "13px",
-											color: "#111",
-											whiteSpace: "nowrap",
-											overflow: "hidden",
-											textOverflow: "ellipsis",
-										}}
-									>
+									<div style={{ fontWeight: "bold", fontSize: "13px", color: "#111", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
 										{item.title}
 									</div>
 									<div style={{ fontSize: "11px", color: "#888" }}>
@@ -584,96 +355,29 @@ function MainLayout({
 				</div>
 			</div>
 
-			<div
-				style={{
-					flex: 1,
-					display: "flex",
-					flexDirection: "column",
-					minWidth: 0,
-					backgroundColor: "#7494c0",
-				}}
-			>
-				<div
-					style={{
-						backgroundColor: "#273246",
-						color: "#ffffff",
-						padding: "12px 16px",
-						display: "flex",
-						justifyContent: "space-between",
-						alignItems: "center",
-						flexShrink: 0,
-						borderLeft: "1px solid #3a4863",
-					}}
-				>
-					<div style={{ fontWeight: "bold", fontSize: "15px" }}>
-						{displayRoomName}
-					</div>
+			<div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, backgroundColor: "#7494c0" }}>
+				<div style={{ backgroundColor: "#273246", color: "#ffffff", padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, borderLeft: "1px solid #3a4863" }}>
+					<div style={{ fontWeight: "bold", fontSize: "15px" }}>{displayRoomName}</div>
 					<button
 						type="button"
 						onClick={copyInviteLink}
-						style={{
-							backgroundColor: copied ? "#06c755" : "#3b4a66",
-							color: "#fff",
-							border: "none",
-							borderRadius: "12px",
-							padding: "5px 12px",
-							fontSize: "12px",
-							cursor: "pointer",
-							margin: 0,
-						}}
+						style={{ backgroundColor: copied ? "#06c755" : "#3b4a66", color: "#fff", border: "none", borderRadius: "12px", padding: "5px 12px", fontSize: "12px", cursor: "pointer", margin: 0 }}
 					>
 						{copied ? "URLコピー完了！" : "招待URLをコピー"}
 					</button>
 				</div>
 
-				<div
-					style={{
-						flex: 1,
-						overflowY: "auto",
-						padding: "16px",
-						display: "flex",
-						flexDirection: "column",
-						gap: "12px",
-					}}
-				>
+				<div style={{ flex: 1, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
 					{messages.map((message) => {
 						const isMe = message.user === mySenderLabel;
 						return (
-							<div
-								key={message.id}
-								style={{
-									display: "flex",
-									flexDirection: "column",
-									alignItems: isMe ? "flex-end" : "flex-start",
-								}}
-							>
+							<div key={message.id} style={{ display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start" }}>
 								{!isMe && (
-									<div
-										style={{
-											fontSize: "11px",
-											color: "#ffffff",
-											marginBottom: "4px",
-											marginLeft: "4px",
-										}}
-									>
+									<div style={{ fontSize: "11px", color: "#ffffff", marginBottom: "4px", marginLeft: "4px" }}>
 										{message.user}
 									</div>
 								)}
-								<div
-									style={{
-										backgroundColor: isMe ? "#8de055" : "#ffffff",
-										color: "#111111",
-										padding: "10px 14px",
-										borderRadius: "18px",
-										borderTopRightRadius: isMe ? "4px" : "18px",
-										borderTopLeftRadius: isMe ? "18px" : "4px",
-										maxWidth: "75%",
-										wordBreak: "break-word",
-										fontSize: "15px",
-										lineHeight: "1.4",
-										boxShadow: "0 1px 2px rgba(0,0,0,0.1)",
-									}}
-								>
+								<div style={{ backgroundColor: isMe ? "#8de055" : "#ffffff", color: "#111111", padding: "10px 14px", borderRadius: "18px", borderTopRightRadius: isMe ? "4px" : "18px", borderTopLeftRadius: isMe ? "18px" : "4px", maxWidth: "75%", wordBreak: "break-word", fontSize: "15px", lineHeight: "1.4", boxShadow: "0 1px 2px rgba(0,0,0,0.1)" }}>
 									{message.content}
 								</div>
 							</div>
@@ -683,21 +387,10 @@ function MainLayout({
 				</div>
 
 				<form
-					style={{
-						backgroundColor: "#ffffff",
-						padding: "10px 14px",
-						display: "flex",
-						alignItems: "center",
-						gap: "8px",
-						margin: 0,
-						borderTop: "1px solid #ddd",
-						flexShrink: 0,
-					}}
+					style={{ backgroundColor: "#ffffff", padding: "10px 14px", display: "flex", alignItems: "center", gap: "8px", margin: 0, borderTop: "1px solid #ddd", flexShrink: 0 }}
 					onSubmit={(e) => {
 						e.preventDefault();
-						const input = e.currentTarget.elements.namedItem(
-							"content",
-						) as HTMLInputElement;
+						const input = e.currentTarget.elements.namedItem("content") as HTMLInputElement;
 						const text = input.value.trim();
 						if (!text) return;
 
@@ -708,14 +401,7 @@ function MainLayout({
 							role: "user",
 						};
 						setMessages((prev) => [...prev, chatMessage]);
-
-						socket.send(
-							JSON.stringify({
-								type: "add",
-								...chatMessage,
-							} satisfies Message),
-						);
-
+						socket.send(JSON.stringify({ type: "add", ...chatMessage } satisfies Message));
 						input.value = "";
 					}}
 				>
@@ -724,32 +410,11 @@ function MainLayout({
 						name="content"
 						placeholder="メッセージを入力..."
 						autoComplete="off"
-						style={{
-							flex: 1,
-							margin: 0,
-							borderRadius: "20px",
-							backgroundColor: "#f2f3f5",
-							border: "none",
-							padding: "8px 16px",
-							fontSize: "15px",
-							height: "40px",
-						}}
+						style={{ flex: 1, margin: 0, borderRadius: "20px", backgroundColor: "#f2f3f5", border: "none", padding: "8px 16px", fontSize: "15px", height: "40px" }}
 					/>
 					<button
 						type="submit"
-						style={{
-							margin: 0,
-							backgroundColor: "#06c755",
-							color: "#ffffff",
-							border: "none",
-							borderRadius: "20px",
-							padding: "0 18px",
-							height: "40px",
-							fontWeight: "bold",
-							fontSize: "14px",
-							cursor: "pointer",
-							lineHeight: "40px",
-						}}
+						style={{ margin: 0, backgroundColor: "#06c755", color: "#ffffff", border: "none", borderRadius: "20px", padding: "0 18px", height: "40px", fontWeight: "bold", fontSize: "14px", cursor: "pointer", lineHeight: "40px" }}
 					>
 						送信
 					</button>
@@ -767,10 +432,7 @@ function AppWrapper() {
 		<BrowserRouter>
 			<Routes>
 				<Route path="/" element={<Navigate to="/open-zatsudan" />} />
-				<Route
-					path="/:room"
-					element={<MainLayout user={user} onLogout={logoutUser} />}
-				/>
+				<Route path="/:room" element={<MainLayout user={user} onLogout={logoutUser} />} />
 				<Route path="*" element={<Navigate to="/open-zatsudan" />} />
 			</Routes>
 		</BrowserRouter>
@@ -778,5 +440,3 @@ function AppWrapper() {
 }
 
 createRoot(document.getElementById("root")!).render(<AppWrapper />);
-
-			style={{
