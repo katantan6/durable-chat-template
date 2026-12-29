@@ -11,8 +11,9 @@ import {
 } from "react-router";
 import { nanoid } from "nanoid";
 
-import type { ChatMessage, Message } from "../shared";
+import type { ChatMessage } from "../shared";
 
+type RichChatMessage = ChatMessage & { timestamp?: string };
 type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private" };
 
@@ -21,6 +22,17 @@ const DEFAULT_OPEN_CHATS: RoomItem[] = [
 	{ id: "open-game", title: "ゲーム・趣味トーク", type: "open" },
 	{ id: "open-soudan", title: "なんでも質問・相談室", type: "open" },
 ];
+
+// 現在の「年/月/日 時:分」を作る関数（例: 2026/12/29 17:37）
+function formatNowDateTime(): string {
+	const now = new Date();
+	const y = now.getFullYear();
+	const m = String(now.getMonth() + 1).padStart(2, "0");
+	const d = String(now.getDate()).padStart(2, "0");
+	const hh = String(now.getHours()).padStart(2, "0");
+	const mm = String(now.getMinutes()).padStart(2, "0");
+	return `${y}/${m}/${d} ${hh}:${mm}`;
+}
 
 function useAuth() {
 	const [user, setUser] = useState<UserAccount | null>(() => {
@@ -177,7 +189,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		} catch {}
 		return DEFAULT_OPEN_CHATS;
 	});
-	const [messages, setMessages] = useState<ChatMessage[]>([]);
+	const [messages, setMessages] = useState<RichChatMessage[]>([]);
 	const [copied, setCopied] = useState(false);
 	const [targetUserId, setTargetUserId] = useState("");
 	const { room } = useParams();
@@ -190,8 +202,9 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		onOpen: () => {
 			if (room) {
 				const isOpen = room.startsWith("open-");
+				const existing = rooms.find((r) => r.id === room);
 				const defaultObj = DEFAULT_OPEN_CHATS.find((d) => d.id === room);
-				const title = defaultObj?.title || (isOpen ? room.replace("open-", "") : decodeURIComponent(room));
+				const title = existing?.title || defaultObj?.title || (isOpen ? room.replace("open-", "") : decodeURIComponent(room));
 				socket.send(
 					JSON.stringify({
 						type: "sync_rooms",
@@ -219,17 +232,18 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				return;
 			}
 
-			const message = data as Message;
-			if (message.type === "add") {
+			if (data.type === "add") {
+				const msg = data as RichChatMessage;
 				setMessages((prev) => {
-					const idx = prev.findIndex((m) => m.id === message.id);
-					if (idx === -1) return [...prev, message];
-					return prev.map((m, i) => (i === idx ? message : m));
+					const idx = prev.findIndex((m) => m.id === msg.id);
+					if (idx === -1) return [...prev, msg];
+					return prev.map((m, i) => (i === idx ? msg : m));
 				});
-			} else if (message.type === "update") {
-				setMessages((prev) => prev.map((m) => (m.id === message.id ? message : m)));
-			} else if (message.type === "all") {
-				setMessages(message.messages);
+			} else if (data.type === "update") {
+				const msg = data as RichChatMessage;
+				setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
+			} else if (data.type === "all") {
+				setMessages(data.messages || []);
 			}
 		},
 	});
@@ -272,12 +286,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		navigate(`/${dmRoomId}`);
 	};
 
-	const copyInviteLink = () => {
-		navigator.clipboard.writeText(window.location.href);
-		setCopied(true);
-		setTimeout(() => setCopied(false), 2000);
-	};
-
 	const activeRoomObj = rooms.find((r) => r.id === room);
 	const displayRoomName = activeRoomObj
 		? activeRoomObj.title
@@ -285,10 +293,44 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			? room.replace("open-", "")
 			: decodeURIComponent(room || "みんなの雑談広場");
 
+	// 部屋の名前を変更する関数
+	const handleRenameRoom = () => {
+		if (!room) return;
+		const newTitle = window.prompt("新しい部屋の名前を入力してください：", displayRoomName);
+		if (!newTitle || !newTitle.trim()) return;
+		const trimmed = newTitle.trim();
+		const isOpen = room.startsWith("open-");
+		const roomType: "open" | "private" = isOpen ? "open" : "private";
+
+		setRooms((prev) => {
+			const updated = prev.map((r) => (r.id === room ? { ...r, title: trimmed } : r));
+			localStorage.setItem(storageKey, JSON.stringify(updated));
+			return updated;
+		});
+
+		socket.send(
+			JSON.stringify({
+				type: "sync_rooms",
+				action: "rename",
+				userId: user.id,
+				roomId: room,
+				title: trimmed,
+				roomType,
+			}),
+		);
+	};
+
+	const copyInviteLink = () => {
+		navigator.clipboard.writeText(window.location.href);
+		setCopied(true);
+		setTimeout(() => setCopied(false), 2000);
+	};
+
 	const mySenderLabel = `${user.nickname} (@${user.id})`;
 
 	return (
 		<div style={{ display: "flex", height: "100dvh", maxWidth: "960px", margin: "0 auto", backgroundColor: "#7494c0", fontFamily: "sans-serif", boxShadow: "0 0 25px rgba(0,0,0,0.25)", overflow: "hidden" }}>
+			{/* 左側：トーク一覧サイドバー */}
 			<div style={{ width: "280px", flexShrink: 0, backgroundColor: "#ffffff", borderRight: "1px solid #dcdcdc", display: "flex", flexDirection: "column", height: "100%" }}>
 				<div style={{ backgroundColor: "#273246", color: "#ffffff", padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
 					<div style={{ minWidth: 0 }}>
@@ -355,13 +397,26 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				</div>
 			</div>
 
+			{/* 右側：メインのトーク画面 */}
 			<div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, backgroundColor: "#7494c0" }}>
-				<div style={{ backgroundColor: "#273246", color: "#ffffff", padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, borderLeft: "1px solid #3a4863" }}>
-					<div style={{ fontWeight: "bold", fontSize: "15px" }}>{displayRoomName}</div>
+				<div style={{ backgroundColor: "#273246", color: "#ffffff", padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, borderLeft: "1px solid #3a4863", gap: "8px" }}>
+					<div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+						<div style={{ fontWeight: "bold", fontSize: "15px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+							{displayRoomName}
+						</div>
+						<button
+							type="button"
+							onClick={handleRenameRoom}
+							style={{ backgroundColor: "transparent", color: "#ccc", border: "1px solid #556688", borderRadius: "8px", padding: "2px 8px", fontSize: "11px", cursor: "pointer", margin: 0, flexShrink: 0 }}
+						>
+							名前変更 ✏️
+						</button>
+					</div>
+
 					<button
 						type="button"
 						onClick={copyInviteLink}
-						style={{ backgroundColor: copied ? "#06c755" : "#3b4a66", color: "#fff", border: "none", borderRadius: "12px", padding: "5px 12px", fontSize: "12px", cursor: "pointer", margin: 0 }}
+						style={{ backgroundColor: copied ? "#06c755" : "#3b4a66", color: "#fff", border: "none", borderRadius: "12px", padding: "5px 12px", fontSize: "12px", cursor: "pointer", margin: 0, flexShrink: 0 }}
 					>
 						{copied ? "URLコピー完了！" : "招待URLをコピー"}
 					</button>
@@ -377,8 +432,15 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 										{message.user}
 									</div>
 								)}
-								<div style={{ backgroundColor: isMe ? "#8de055" : "#ffffff", color: "#111111", padding: "10px 14px", borderRadius: "18px", borderTopRightRadius: isMe ? "4px" : "18px", borderTopLeftRadius: isMe ? "18px" : "4px", maxWidth: "75%", wordBreak: "break-word", fontSize: "15px", lineHeight: "1.4", boxShadow: "0 1px 2px rgba(0,0,0,0.1)" }}>
-									{message.content}
+								<div style={{ display: "flex", alignItems: "flex-end", gap: "6px", flexDirection: isMe ? "row-reverse" : "row", maxWidth: "85%" }}>
+									<div style={{ backgroundColor: isMe ? "#8de055" : "#ffffff", color: "#111111", padding: "10px 14px", borderRadius: "18px", borderTopRightRadius: isMe ? "4px" : "18px", borderTopLeftRadius: isMe ? "18px" : "4px", wordBreak: "break-word", fontSize: "15px", lineHeight: "1.4", boxShadow: "0 1px 2px rgba(0,0,0,0.1)" }}>
+										{message.content}
+									</div>
+									{message.timestamp && (
+										<div style={{ fontSize: "10px", color: "#eef3fa", whiteSpace: "nowrap", flexShrink: 0 }}>
+											{message.timestamp}
+										</div>
+									)}
 								</div>
 							</div>
 						);
@@ -394,14 +456,15 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						const text = input.value.trim();
 						if (!text) return;
 
-						const chatMessage: ChatMessage = {
+						const chatMessage: RichChatMessage = {
 							id: nanoid(8),
 							content: text,
 							user: mySenderLabel,
 							role: "user",
+							timestamp: formatNowDateTime(),
 						};
 						setMessages((prev) => [...prev, chatMessage]);
-						socket.send(JSON.stringify({ type: "add", ...chatMessage } satisfies Message));
+						socket.send(JSON.stringify({ type: "add", ...chatMessage }));
 						input.value = "";
 					}}
 				>
