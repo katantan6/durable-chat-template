@@ -11,6 +11,15 @@ interface AppEnv extends Env {
 	DB: D1Database;
 }
 
+// パスワードを元に戻せない暗号文字列（SHA-256）に変換する関数
+async function hashPassword(password: string): Promise<string> {
+	const encoder = new TextEncoder();
+	const data = encoder.encode(password + "_chat_salt_2026");
+	const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+	const hashArray = Array.from(new Uint8Array(hashBuffer));
+	return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export class Chat extends Server<AppEnv> {
 	static options = { hibernate: true };
 
@@ -97,6 +106,8 @@ export class Chat extends Server<AppEnv> {
 					return;
 				}
 
+				const hashedPassword = await hashPassword(password);
+
 				const existing = await this.env.DB.prepare(
 					`SELECT id, password, nickname FROM users WHERE id = ?`,
 				)
@@ -118,7 +129,7 @@ export class Chat extends Server<AppEnv> {
 					await this.env.DB.prepare(
 						`INSERT INTO users (id, password, nickname) VALUES (?, ?, ?)`,
 					)
-						.bind(userId, password, nickname)
+						.bind(userId, hashedPassword, nickname)
 						.run();
 
 					connection.send(
@@ -133,7 +144,7 @@ export class Chat extends Server<AppEnv> {
 				}
 
 				if (action === "login") {
-					if (!existing || existing.password !== password) {
+					if (!existing || existing.password !== hashedPassword) {
 						connection.send(
 							JSON.stringify({
 								type: "auth_res",
