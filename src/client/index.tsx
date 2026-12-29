@@ -13,16 +13,8 @@ import { nanoid } from "nanoid";
 
 import type { ChatMessage, Message } from "../shared";
 
-type UserAccount = {
-	id: string;
-	nickname: string;
-};
-
-type RoomItem = {
-	id: string;
-	title: string;
-	type: "open" | "private";
-};
+type UserAccount = { id: string; nickname: string };
+type RoomItem = { id: string; title: string; type: "open" | "private" };
 
 const DEFAULT_OPEN_CHATS: RoomItem[] = [
 	{ id: "open-zatsudan", title: "みんなの雑談広場", type: "open" },
@@ -60,44 +52,41 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 	const [nickname, setNickname] = useState("");
 	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(false);
+	const pendingReqId = useRef<string | null>(null);
 
-	const handleSubmit = async (e: React.FormEvent) => {
+	const authSocket = usePartySocket({
+		party: "chat",
+		room: "__global_auth__",
+		onMessage: (evt) => {
+			const data = JSON.parse(evt.data as string);
+			if (data.type === "auth_res" && data.reqId === pendingReqId.current) {
+				setLoading(false);
+				if (!data.ok || !data.user) {
+					setError(data.error || "エラーが発生しました");
+				} else {
+					onLogin(data.user);
+				}
+			}
+		},
+	});
+
+	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
 		setError("");
 		setLoading(true);
+		const reqId = nanoid(8);
+		pendingReqId.current = reqId;
 
-		try {
-			const res = await fetch("/user-gate", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					action: isRegister ? "register" : "login",
-					id,
-					password,
-					nickname,
-				}),
-			});
-			const text = await res.text();
-			let data: { ok?: boolean; user?: UserAccount; error?: string } = {};
-			try {
-				data = JSON.parse(text);
-			} catch {
-				setError(`通信エラー (ステータス ${res.status}): ${text.slice(0, 80)}`);
-				setLoading(false);
-				return;
-			}
-
-			if (!data.ok || !data.user) {
-				setError(data.error || "エラーが発生しました");
-			} else {
-				onLogin(data.user);
-			}
-		} catch (err: unknown) {
-			const msg = err instanceof Error ? err.message : String(err);
-			setError(`接続に失敗しました: ${msg}`);
-		} finally {
-			setLoading(false);
-		}
+		authSocket.send(
+			JSON.stringify({
+				type: "auth",
+				reqId,
+				action: isRegister ? "register" : "login",
+				id,
+				password,
+				nickname,
+			}),
+		);
 	};
 
 	return (
@@ -108,8 +97,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 				justifyContent: "center",
 				height: "100dvh",
 				backgroundColor: "#273246",
-				fontFamily:
-					'-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Meiryo", sans-serif',
+				fontFamily: "sans-serif",
 				padding: "16px",
 			}}
 		>
@@ -142,9 +130,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 						marginBottom: "20px",
 					}}
 				>
-					{isRegister
-						? "新しいアカウントを作成します"
-						: "アカウントにログイン"}
+					{isRegister ? "新しいアカウントを作成します" : "アカウントにログイン"}
 				</div>
 
 				{error && (
@@ -157,7 +143,6 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 							fontSize: "12px",
 							marginBottom: "14px",
 							textAlign: "center",
-							wordBreak: "break-word",
 						}}
 					>
 						{error}
@@ -214,9 +199,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 
 					{isRegister && (
 						<div>
-							<label
-								style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}
-							>
+							<label style={{ fontSize: "12px", fontWeight: "bold", color: "#333" }}>
 								チャットで表示する名前
 							</label>
 							<input
@@ -255,7 +238,7 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 						}}
 					>
 						{loading
-							? "処理中..."
+							? "通信中..."
 							: isRegister
 								? "アカウントを作成して開始"
 								: "ログイン"}
@@ -288,62 +271,6 @@ function AuthScreen({ onLogin }: { onLogin: (u: UserAccount) => void }) {
 		</div>
 	);
 }
-function useRoomHistory(userId: string) {
-	const storageKey = `chat_room_history_${userId}`;
-	const [rooms, setRooms] = useState<RoomItem[]>(() => {
-		try {
-			const saved = localStorage.getItem(storageKey);
-			if (saved) return JSON.parse(saved);
-		} catch {}
-		return DEFAULT_OPEN_CHATS;
-	});
-
-	useEffect(() => {
-		fetch(`/room-sync?userId=${encodeURIComponent(userId)}`)
-			.then((res) => res.json())
-			.then((data: { rooms?: RoomItem[] }) => {
-				if (data.rooms && data.rooms.length > 0) {
-					setRooms((prev) => {
-						const map = new Map<string, RoomItem>();
-						[...data.rooms!, ...prev, ...DEFAULT_OPEN_CHATS].forEach((r) => {
-							if (!map.has(r.id)) map.set(r.id, r);
-						});
-						const merged = Array.from(map.values());
-						localStorage.setItem(storageKey, JSON.stringify(merged));
-						return merged;
-					});
-				}
-			})
-			.catch(() => {});
-	}, [userId]);
-
-	const addRoom = (roomId: string, customTitle?: string) => {
-		if (!roomId) return;
-		const isOpen = roomId.startsWith("open-");
-		const defaultObj = DEFAULT_OPEN_CHATS.find((d) => d.id === roomId);
-		const title =
-			customTitle ||
-			defaultObj?.title ||
-			(isOpen ? roomId.replace("open-", "") : decodeURIComponent(roomId));
-		const type: "open" | "private" = isOpen ? "open" : "private";
-
-		setRooms((prev) => {
-			if (prev.some((r) => r.id === roomId)) return prev;
-			const newRoom: RoomItem = { id: roomId, title, type };
-			const updated = [newRoom, ...prev];
-			localStorage.setItem(storageKey, JSON.stringify(updated));
-			return updated;
-		});
-
-		fetch("/room-sync", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ userId, roomId, title, type }),
-		}).catch(() => {});
-	};
-
-	return { rooms, addRoom };
-}
 
 function MainLayout({
 	user,
@@ -352,7 +279,14 @@ function MainLayout({
 	user: UserAccount;
 	onLogout: () => void;
 }) {
-	const { rooms, addRoom } = useRoomHistory(user.id);
+	const storageKey = `chat_room_history_${user.id}`;
+	const [rooms, setRooms] = useState<RoomItem[]>(() => {
+		try {
+			const saved = localStorage.getItem(storageKey);
+			if (saved) return JSON.parse(saved);
+		} catch {}
+		return DEFAULT_OPEN_CHATS;
+	});
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [copied, setCopied] = useState(false);
 	const [targetUserId, setTargetUserId] = useState("");
@@ -360,61 +294,77 @@ function MainLayout({
 	const navigate = useNavigate();
 	const messagesEndRef = useRef<HTMLDivElement>(null);
 
-	useEffect(() => {
-		if (room) {
-			addRoom(room);
-			setMessages([]);
-		}
-	}, [room]);
-
 	const socket = usePartySocket({
 		party: "chat",
 		room: room || "open-zatsudan",
+		onOpen: () => {
+			if (room) {
+				const isOpen = room.startsWith("open-");
+				const defaultObj = DEFAULT_OPEN_CHATS.find((d) => d.id === room);
+				const title =
+					defaultObj?.title ||
+					(isOpen ? room.replace("open-", "") : decodeURIComponent(room));
+				socket.send(
+					JSON.stringify({
+						type: "sync_rooms",
+						action: "add",
+						userId: user.id,
+						roomId: room,
+						title,
+						roomType: isOpen ? "open" : "private",
+					}),
+				);
+			}
+		},
 		onMessage: (evt) => {
-			const message = JSON.parse(evt.data as string) as Message;
+			const data = JSON.parse(evt.data as string);
+			if (data.type === "rooms_res" && Array.isArray(data.rooms)) {
+				setRooms((prev) => {
+					const map = new Map<string, RoomItem>();
+					[...data.rooms, ...prev, ...DEFAULT_OPEN_CHATS].forEach((r) => {
+						if (!map.has(r.id)) map.set(r.id, r);
+					});
+					const merged = Array.from(map.values());
+					localStorage.setItem(storageKey, JSON.stringify(merged));
+					return merged;
+				});
+				return;
+			}
+
+			const message = data as Message;
 			if (message.type === "add") {
 				setMessages((prev) => {
-					const foundIndex = prev.findIndex((m) => m.id === message.id);
-					if (foundIndex === -1) {
-						return [
-							...prev,
-							{
-								id: message.id,
-								content: message.content,
-								user: message.user,
-								role: message.role,
-							},
-						];
-					}
-					return prev.map((m, idx) =>
-						idx === foundIndex
-							? {
-									id: message.id,
-									content: message.content,
-									user: message.user,
-									role: message.role,
-								}
-							: m,
-					);
+					const idx = prev.findIndex((m) => m.id === message.id);
+					if (idx === -1) return [...prev, message];
+					return prev.map((m, i) => (i === idx ? message : m));
 				});
 			} else if (message.type === "update") {
 				setMessages((prev) =>
-					prev.map((m) =>
-						m.id === message.id
-							? {
-									id: message.id,
-									content: message.content,
-									user: message.user,
-									role: message.role,
-								}
-							: m,
-					),
+					prev.map((m) => (m.id === message.id ? message : m)),
 				);
-			} else {
+			} else if (message.type === "all") {
 				setMessages(message.messages);
 			}
 		},
 	});
+
+	useEffect(() => {
+		if (room) {
+			setMessages([]);
+			setRooms((prev) => {
+				if (prev.some((r) => r.id === room)) return prev;
+				const isOpen = room.startsWith("open-");
+				const newRoom: RoomItem = {
+					id: room,
+					title: isOpen ? room.replace("open-", "") : decodeURIComponent(room),
+					type: isOpen ? "open" : "private",
+				};
+				const updated = [newRoom, ...prev];
+				localStorage.setItem(storageKey, JSON.stringify(updated));
+				return updated;
+			});
+		}
+	}, [room]);
 
 	useEffect(() => {
 		messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -426,7 +376,15 @@ function MainLayout({
 		if (!target) return;
 		const pair = [user.id, target].sort().join("_");
 		const dmRoomId = `dm-${encodeURIComponent(pair)}`;
-		addRoom(dmRoomId, `${target} との個人チャット`);
+		setRooms((prev) => {
+			if (prev.some((r) => r.id === dmRoomId)) return prev;
+			const updated: RoomItem[] = [
+				{ id: dmRoomId, title: `${target} との個人チャット`, type: "private" },
+				...prev,
+			];
+			localStorage.setItem(storageKey, JSON.stringify(updated));
+			return updated;
+		});
 		setTargetUserId("");
 		navigate(`/${dmRoomId}`);
 	};
@@ -447,15 +405,12 @@ function MainLayout({
 	const mySenderLabel = `${user.nickname} (@${user.id})`;
 
 	return (
-		<div
-			style={{
-				display: "flex",
+		<div				display: "flex",
 				height: "100dvh",
 				maxWidth: "960px",
 				margin: "0 auto",
 				backgroundColor: "#7494c0",
-				fontFamily:
-					'-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Meiryo", sans-serif',
+				fontFamily: "sans-serif",
 				boxShadow: "0 0 25px rgba(0,0,0,0.25)",
 				overflow: "hidden",
 			}}
@@ -482,15 +437,7 @@ function MainLayout({
 					}}
 				>
 					<div style={{ minWidth: 0 }}>
-						<div
-							style={{
-								fontWeight: "bold",
-								fontSize: "15px",
-								whiteSpace: "nowrap",
-								overflow: "hidden",
-								textOverflow: "ellipsis",
-							}}
-						>
+						<div style={{ fontWeight: "bold", fontSize: "15px" }}>
 							{user.nickname}
 						</div>
 						<div style={{ fontSize: "11px", color: "#aab4c8" }}>
@@ -509,7 +456,6 @@ function MainLayout({
 							fontSize: "11px",
 							cursor: "pointer",
 							margin: 0,
-							flexShrink: 0,
 						}}
 					>
 						ログアウト
@@ -659,18 +605,9 @@ function MainLayout({
 						borderLeft: "1px solid #3a4863",
 					}}
 				>
-					<div
-						style={{
-							fontWeight: "bold",
-							fontSize: "15px",
-							whiteSpace: "nowrap",
-							overflow: "hidden",
-							textOverflow: "ellipsis",
-						}}
-					>
+					<div style={{ fontWeight: "bold", fontSize: "15px" }}>
 						{displayRoomName}
 					</div>
-
 					<button
 						type="button"
 						onClick={copyInviteLink}
@@ -683,7 +620,6 @@ function MainLayout({
 							fontSize: "12px",
 							cursor: "pointer",
 							margin: 0,
-							flexShrink: 0,
 						}}
 					>
 						{copied ? "URLコピー完了！" : "招待URLをコピー"}
@@ -700,10 +636,6 @@ function MainLayout({
 						gap: "12px",
 					}}
 				>
-					{messages.map((message) => {
-						const isMe = message.user === mySenderLabel;
-						return (
-							<div
 					{messages.map((message) => {
 						const isMe = message.user === mySenderLabel;
 						return (
@@ -727,7 +659,6 @@ function MainLayout({
 										{message.user}
 									</div>
 								)}
-
 								<div
 									style={{
 										backgroundColor: isMe ? "#8de055" : "#ffffff",
@@ -830,10 +761,7 @@ function MainLayout({
 
 function AppWrapper() {
 	const { user, loginUser, logoutUser } = useAuth();
-
-	if (!user) {
-		return <AuthScreen onLogin={loginUser} />;
-	}
+	if (!user) return <AuthScreen onLogin={loginUser} />;
 
 	return (
 		<BrowserRouter>
@@ -850,3 +778,5 @@ function AppWrapper() {
 }
 
 createRoot(document.getElementById("root")!).render(<AppWrapper />);
+
+			style={{
