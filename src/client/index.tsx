@@ -1375,7 +1375,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					</div>
 				)}
 
-				{isReadOnlyNotice ? (
+								{isReadOnlyNotice ? (
 					<div style={{ backgroundColor: "#111317", padding: "12px 14px", textAlign: "center", fontSize: "12px", color: "#9aa0ac", borderTop: "1px solid #2c303a", flexShrink: 0 }}>
 						📢 運営からのお知らせ専用チャンネルのためコメントできません
 					</div>
@@ -1487,3 +1487,4 @@ function AppWrapper() {
 }
 
 createRoot(document.getElementById("root")!).render(<AppWrapper />);
+
