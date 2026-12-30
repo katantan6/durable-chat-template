@@ -470,32 +470,39 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			return new Set();
 		}
 	};
-
 	const normalizeRooms = (list: RoomItem[]): RoomItem[] => {
 		const deleted = getDeletedIds();
 		const map = new Map<string, RoomItem>();
 		const seenTitles = new Set<string>();
 
+		// 必ず1番先頭に「運営からのお知らせ」とデフォルト部屋を並べる
 		DEFAULT_OPEN_CHATS.forEach((r) => {
-			map.set(r.id, r);
+			map.set(r.id, { ...r });
 			seenTitles.add(r.title);
 		});
 
 		list.forEach((r) => {
 			if (!r || !r.id || r.id === "undefined" || r.title === "undefined") return;
+			if (r.id === NOTICE_ROOM_ID) return; // お知らせは先頭固定なので上書きしない
 			if (deleted.has(r.id)) return;
 			if (r.type === "open" && !map.has(r.id) && seenTitles.has(r.title)) return;
 
 			const existing = map.get(r.id);
 			map.set(r.id, {
 				...r,
-				title: r.id === NOTICE_ROOM_ID ? "📢 運営からのお知らせ" : r.title,
 				key: r.key || existing?.key,
 			});
 			seenTitles.add(r.title);
 		});
-		return Array.from(map.values());
+
+		// 最終結果でも必ず NOTICE_ROOM_ID が先頭（0番目）になるよう保証する
+		const all = Array.from(map.values());
+		const notice = all.find((r) => r.id === NOTICE_ROOM_ID) || DEFAULT_OPEN_CHATS[0];
+		const others = all.filter((r) => r.id !== NOTICE_ROOM_ID);
+		return [notice, ...others];
 	};
+
+	
 
 	const [rooms, setRooms] = useState<RoomItem[]>(() => {
 		try {
