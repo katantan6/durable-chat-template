@@ -1165,6 +1165,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						<div style={{ minWidth: 0 }}>
 							<div style={{ fontWeight: "bold", fontSize: isCompact ? "14px" : "15px", color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
 								{isNoticeRoom ? displayRoomName : `🔐 ${displayRoomName}`}
+							</div>
 							{!isNoticeRoom && (
 								<div style={{ fontSize: "10px", color: "#8e94a0" }}>
 									🟢 {onlineCount}人接続中 {requiredVotes > 0 ? `・投票BAN: ${requiredVotes}票` : "・作成者/MODのみBAN可"}
@@ -1375,7 +1376,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 					</div>
 				)}
 
-								{isReadOnlyNotice ? (
+				{isReadOnlyNotice ? (
 					<div style={{ backgroundColor: "#111317", padding: "12px 14px", textAlign: "center", fontSize: "12px", color: "#9aa0ac", borderTop: "1px solid #2c303a", flexShrink: 0 }}>
 						📢 運営からのお知らせ専用チャンネルのためコメントできません
 					</div>
@@ -1487,4 +1488,5 @@ function AppWrapper() {
 }
 
 createRoot(document.getElementById("root")!).render(<AppWrapper />);
+
 
