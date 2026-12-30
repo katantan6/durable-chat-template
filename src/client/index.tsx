@@ -26,7 +26,7 @@ type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
 
 const TERMS_VERSION = "v1_2026";
-const APP_VERSION = "2026.12.30-v2";
+const APP_VERSION = "2026.12.30-v3";
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const NOTICE_ROOM_ID = "open-notice-official";
 const ADMIN_USER_IDS = ["katantan"];
@@ -177,6 +177,7 @@ function TermsModal({ onAccept }: { onAccept: () => void }) {
 						<div>1. パスワードは端末内で暗号化（ハッシュ化）された後に送信・保存されるため、運営者を含む第三者が元のパスワードを知ることはできません。</div>
 						<div>2. チャット内容や送信画像はエンドツーエンド暗号化（E2EE）により保護されており、暗号鍵を持たない運営者や第三者が内容を閲覧することはできません。</div>
 						<div>3. 通常のメッセージと画像はプライバシー保護のため、送信から約2時間後に自動消去されます。</div>
+						<div>4. プライベートルームの作成者は、任意のタイミングでルーム内のすべての暗号化履歴を即時消去することができます。</div>
 					</div>
 					<div>
 						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第3条：禁止事項】</div>
@@ -187,7 +188,7 @@ function TermsModal({ onAccept }: { onAccept: () => void }) {
 					</div>
 					<div>
 						<div style={{ fontWeight: "bold", color: "#ffffff", marginBottom: "4px" }}>【第4条：免責事項】</div>
-						<div>1. 運営者は、システム障害、メンテナンス、または2時間自動消去仕様によるデータ消失について一切の責任を負いません。</div>
+						<div>1. 運営者は、システム障害、メンテナンス、または自動消去・作成者消去仕様によるデータ消失について一切の責任を負いません。</div>
 						<div>2. パスワードや秘密部屋の暗号鍵付きURLを紛失した場合、暗号化の仕様上、運営者側での復旧はできません。</div>
 					</div>
 				</div>
@@ -504,7 +505,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		} catch {}
 		return DEFAULT_OPEN_CHATS;
 	});
-	
 	const [messages, setMessages] = useState<RichChatMessage[]>([]);
 	const [replyingTo, setReplyingTo] = useState<ReplyInfo | null>(null);
 	const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -514,6 +514,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const [isCompact, setIsCompact] = useState<boolean>(() => window.innerWidth < 768);
 	const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 	const [hasNewUpdate, setHasNewUpdate] = useState(false);
+	const [creatorId, setCreatorId] = useState<string>("");
 	const { room } = useParams();
 	const location = useLocation();
 	const navigate = useNavigate();
@@ -525,6 +526,8 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const isAdmin = ADMIN_USER_IDS.includes(user.id);
 	const isNoticeRoom = room === NOTICE_ROOM_ID;
 	const isReadOnlyNotice = isNoticeRoom && !isAdmin;
+	const isPrivateRoom = Boolean(room && !room.startsWith("open-"));
+	const isRoomCreator = isPrivateRoom && (creatorId === user.id || isAdmin);
 
 	useEffect(() => {
 		const checkVersion = async () => {
@@ -613,10 +616,23 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						roomType: isOpen ? "open" : "private",
 					}),
 				);
+				if (!isOpen) {
+					socket.send(
+						JSON.stringify({
+							type: "claim_creator",
+							userId: user.id,
+						}),
+					);
+				}
 			}
 		},
 		onMessage: async (evt) => {
 			const data = JSON.parse(evt.data as string);
+			if (data.type === "creator_info") {
+				setCreatorId(String(data.creatorId || ""));
+				return;
+			}
+
 			if (data.type === "rooms_res" && Array.isArray(data.rooms)) {
 				setRooms((prev) => {
 					const merged = normalizeRooms([...prev, ...(data.rooms as RoomItem[])]);
@@ -683,6 +699,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	useEffect(() => {
 		if (room) {
 			setMessages([]);
+			setCreatorId("");
 			setReplyingTo(null);
 			setOpenMenuId(null);
 			setMobileDrawerOpen(false);
@@ -764,7 +781,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 	const handleUnsendMessage = (msgId: string) => {
 		setOpenMenuId(null);
-		if (!window.confirm("このメッセージの送信を取り消しますか？（全員の画面から削除されます）")) return;
+		if (!window.confirm("このメッセージを削除しますか？（全員の画面から削除されます）")) return;
 		setMessages((prev) => prev.filter((m) => m.id !== msgId));
 		socket.send(JSON.stringify({ type: "delete_msg", id: msgId }));
 	};
@@ -811,7 +828,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		navigate(`/${newId}#k=${newKey}`);
 	};
 
-		const handleDeleteRoom = (e: React.MouseEvent, targetRoomId: string) => {
+	const handleDeleteRoom = (e: React.MouseEvent, targetRoomId: string) => {
 		e.stopPropagation();
 		if (targetRoomId === NOTICE_ROOM_ID) return;
 		if (!window.confirm("このトークルームを一覧から削除しますか？")) return;
@@ -835,9 +852,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			}),
 		);
 
-		if (room === targetRoomId) {
-			navigate("/open-zatsudan-v2");
-		}
+		if (room === targetRoomId) navigate("/open-zatsudan-v2");
 	};
 
 	const displayRoomName = savedRoomObj
@@ -878,6 +893,18 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		navigator.clipboard.writeText(inviteUrl);
 		setCopied(true);
 		setTimeout(() => setCopied(false), 2000);
+	};
+
+	const handleClearAllMessages = () => {
+		if (!isRoomCreator) return;
+		if (!window.confirm("この部屋のチャット履歴・画像をすべて消去しますか？（全員の画面から完全に削除されます）")) return;
+		setMessages([]);
+		socket.send(
+			JSON.stringify({
+				type: "clear_all",
+				userId: user.id,
+			}),
+		);
 	};
 
 	const sidebarContent = (
@@ -1028,13 +1055,24 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						)}
 					</div>
 
-					<button
-						type="button"
-						onClick={copyInviteLink}
-						style={{ backgroundColor: copied ? "#ffffff" : "#262932", color: copied ? "#111111" : "#ffffff", border: "1px solid #3a3f4d", borderRadius: "12px", padding: "5px 10px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", margin: 0, flexShrink: 0 }}
-					>
-						{copied ? "コピー完了！" : "招待URL"}
-					</button>
+					<div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+						{isRoomCreator && (
+							<button
+								type="button"
+								onClick={handleClearAllMessages}
+								style={{ backgroundColor: "#3a1d22", color: "#ff8a96", border: "1px solid #6e2b35", borderRadius: "12px", padding: "5px 9px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", margin: 0, flexShrink: 0 }}
+							>
+								🗑️ 全消去
+							</button>
+						)}
+						<button
+							type="button"
+							onClick={copyInviteLink}
+							style={{ backgroundColor: copied ? "#ffffff" : "#262932", color: copied ? "#111111" : "#ffffff", border: "1px solid #3a3f4d", borderRadius: "12px", padding: "5px 10px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", margin: 0, flexShrink: 0 }}
+						>
+							{copied ? "コピー完了！" : "招待URL"}
+						</button>
+					</div>
 				</div>
 
 				<div ref={listContainerRef} style={{ flex: 1, overflowY: "auto", padding: "14px", display: "flex", flexDirection: "column", gap: "12px", backgroundColor: "#0f1115" }}>
@@ -1124,7 +1162,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 												>
 													↩ 返信する
 												</button>
-												{isMe && (
+												{(isMe || isRoomCreator) && (
 													<button
 														type="button"
 														onClick={() => handleUnsendMessage(message.id)}
