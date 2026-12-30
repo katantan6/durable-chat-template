@@ -26,7 +26,7 @@ type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
 
 const TERMS_VERSION = "v1_2026";
-const APP_VERSION = "2026.12.30-v5";
+const APP_VERSION = "2026.12.30-v6";
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const NOTICE_ROOM_ID = "open-notice-official";
 const ADMIN_USER_IDS = ["katantan"];
@@ -541,6 +541,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const isRoomCreator = (isPrivateRoom && creatorId === user.id) || isAdmin;
 	const isModerator = moderators.includes(user.id);
 	const isStaff = isRoomCreator || isModerator;
+	const canRenameRoom = isPrivateRoom ? isStaff : isAdmin;
 
 	useEffect(() => {
 		const checkVersion = async () => {
@@ -670,6 +671,13 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				if (typeof data.requiredVotes === "number") setRequiredVotes(data.requiredVotes);
 				if (typeof data.creatorId === "string") setCreatorId(data.creatorId);
 				if (Array.isArray(data.moderators)) setModerators(data.moderators);
+				if (typeof data.roomTitle === "string" && data.roomTitle && room) {
+					setRooms((prev) => {
+						const updated = prev.map((r) => (r.id === room ? { ...r, title: data.roomTitle } : r));
+						localStorage.setItem(storageKey, JSON.stringify(updated));
+						return updated;
+					});
+				}
 				return;
 			}
 
@@ -714,6 +722,13 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				if (typeof data.requiredVotes === "number") setRequiredVotes(data.requiredVotes);
 				if (typeof data.creatorId === "string") setCreatorId(data.creatorId);
 				if (Array.isArray(data.moderators)) setModerators(data.moderators);
+				if (typeof data.roomTitle === "string" && data.roomTitle && room) {
+					setRooms((prev) => {
+						const updated = prev.map((r) => (r.id === room ? { ...r, title: data.roomTitle } : r));
+						localStorage.setItem(storageKey, JSON.stringify(updated));
+						return updated;
+					});
+				}
 
 				const now = Date.now();
 				const list = ((data.messages || []) as RichChatMessage[]).filter(
@@ -771,6 +786,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		const el = listContainerRef.current;
 		if (el) el.scrollTop = el.scrollHeight;
 	}, [messages]);
+
 	const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
 		e.target.value = "";
@@ -926,6 +942,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		});
 		navigate(`/${newId}#k=${newKey}`);
 	};
+
 	const handleDeleteRoom = (e: React.MouseEvent, targetRoomId: string) => {
 		e.stopPropagation();
 		if (targetRoomId === NOTICE_ROOM_ID) return;
@@ -960,7 +977,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			: decodeURIComponent(room || "みんなの雑談広場");
 
 	const handleRenameRoom = () => {
-		if (!room || isReadOnlyNotice) return;
+		if (!room || !canRenameRoom) return;
 		const newTitle = window.prompt("新しい部屋の名前を入力してください：", displayRoomName);
 		if (!newTitle || !newTitle.trim()) return;
 		const trimmed = newTitle.trim();
@@ -972,6 +989,14 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			localStorage.setItem(storageKey, JSON.stringify(updated));
 			return updated;
 		});
+
+		socket.send(
+			JSON.stringify({
+				type: "rename_room",
+				userId: user.id,
+				title: trimmed,
+			}),
+		);
 
 		socket.send(
 			JSON.stringify({
@@ -1004,7 +1029,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			}),
 		);
 	};
-
 	const sidebarContent = (
 		<div style={{ width: isCompact ? "280px" : "270px", flexShrink: 0, backgroundColor: "#181a20", borderRight: "1px solid #2c303a", display: "flex", flexDirection: "column", height: "100%" }}>
 			<div style={{ backgroundColor: "#111317", color: "#ffffff", padding: "12px 14px", borderBottom: "1px solid #2c303a", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -1172,7 +1196,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 								</div>
 							)}
 						</div>
-						{!isReadOnlyNotice && (
+						{canRenameRoom && (
 							<button
 								type="button"
 								onClick={handleRenameRoom}
@@ -1360,6 +1384,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						);
 					})}
 				</div>
+
 				{replyingTo && !isReadOnlyNotice && (
 					<div style={{ backgroundColor: "#1d2028", borderTop: "1px solid #2c303a", padding: "6px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "#e0e0e0", flexShrink: 0 }}>
 						<div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -1488,5 +1513,3 @@ function AppWrapper() {
 }
 
 createRoot(document.getElementById("root")!).render(<AppWrapper />);
-
-
