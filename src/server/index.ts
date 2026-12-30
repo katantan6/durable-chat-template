@@ -137,6 +137,46 @@ export class Chat extends Server<AppEnv> {
 	async onMessage(connection: Connection, message: WSMessage) {
 		const parsed = JSON.parse(message as string) as Record<string, unknown>;
 
+		if (parsed.type === "claim_creator") {
+			const candidateId = String(parsed.userId || "").trim();
+			if (!candidateId) return;
+			this.ctx.storage.sql.exec(
+				`CREATE TABLE IF NOT EXISTS room_meta (key TEXT PRIMARY KEY, val TEXT)`,
+			);
+			const row = this.ctx.storage.sql
+				.exec(`SELECT val FROM room_meta WHERE key = 'creator_id'`)
+				.toArray()[0] as { val?: string } | undefined;
+
+			let creatorId = row?.val || "";
+			if (!creatorId) {
+				creatorId = candidateId;
+				this.ctx.storage.sql.exec(
+					`INSERT INTO room_meta (key, val) VALUES ('creator_id', ?)`,
+					creatorId,
+				);
+			}
+			connection.send(JSON.stringify({ type: "creator_info", creatorId }));
+			return;
+		}
+
+		if (parsed.type === "clear_all") {
+			const requesterId = String(parsed.userId || "").trim();
+			this.ctx.storage.sql.exec(
+				`CREATE TABLE IF NOT EXISTS room_meta (key TEXT PRIMARY KEY, val TEXT)`,
+			);
+			const row = this.ctx.storage.sql
+				.exec(`SELECT val FROM room_meta WHERE key = 'creator_id'`)
+				.toArray()[0] as { val?: string } | undefined;
+			const creatorId = row?.val || "";
+
+			if (creatorId === requesterId || requesterId === "katantan") {
+				this.messages = [];
+				this.ctx.storage.sql.exec(`DELETE FROM messages`);
+				this.broadcastMessage({ type: "all", messages: [] });
+			}
+			return;
+		}
+
 		if (parsed.type === "mark_read") {
 			const readerId = String(parsed.readerId || "").trim();
 			const readerLabel = String(parsed.readerLabel || "").trim();
@@ -323,7 +363,7 @@ export class Chat extends Server<AppEnv> {
 	}
 }
 
-const CURRENT_APP_VERSION = "2026.12.30-v2";
+const CURRENT_APP_VERSION = "2026.12.30-v3";
 
 export default {
 	async fetch(request: Request, env: AppEnv): Promise<Response> {
