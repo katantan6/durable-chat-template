@@ -26,7 +26,7 @@ type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
 
 const TERMS_VERSION = "v1_2026";
-const APP_VERSION = "2026.12.30-v3";
+const APP_VERSION = "2026.12.30-v5";
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const NOTICE_ROOM_ID = "open-notice-official";
 const ADMIN_USER_IDS = ["katantan"];
@@ -361,6 +361,7 @@ function AuthScreen({
 						{error}
 					</div>
 				)}
+
 				<form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
 					<div>
 						<label style={{ fontSize: "12px", fontWeight: "bold", color: "#d0d4dc" }}>ログインID（半角英数字）</label>
@@ -470,12 +471,12 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			return new Set();
 		}
 	};
+
 	const normalizeRooms = (list: RoomItem[]): RoomItem[] => {
 		const deleted = getDeletedIds();
 		const map = new Map<string, RoomItem>();
 		const seenTitles = new Set<string>();
 
-		// 必ず1番先頭に「運営からのお知らせ」とデフォルト部屋を並べる
 		DEFAULT_OPEN_CHATS.forEach((r) => {
 			map.set(r.id, { ...r });
 			seenTitles.add(r.title);
@@ -483,7 +484,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 
 		list.forEach((r) => {
 			if (!r || !r.id || r.id === "undefined" || r.title === "undefined") return;
-			if (r.id === NOTICE_ROOM_ID) return; // お知らせは先頭固定なので上書きしない
+			if (r.id === NOTICE_ROOM_ID) return;
 			if (deleted.has(r.id)) return;
 			if (r.type === "open" && !map.has(r.id) && seenTitles.has(r.title)) return;
 
@@ -495,14 +496,11 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 			seenTitles.add(r.title);
 		});
 
-		// 最終結果でも必ず NOTICE_ROOM_ID が先頭（0番目）になるよう保証する
 		const all = Array.from(map.values());
 		const notice = all.find((r) => r.id === NOTICE_ROOM_ID) || DEFAULT_OPEN_CHATS[0];
 		const others = all.filter((r) => r.id !== NOTICE_ROOM_ID);
 		return [notice, ...others];
 	};
-
-	
 
 	const [rooms, setRooms] = useState<RoomItem[]>(() => {
 		try {
@@ -522,6 +520,12 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 	const [hasNewUpdate, setHasNewUpdate] = useState(false);
 	const [creatorId, setCreatorId] = useState<string>("");
+	const [moderators, setModerators] = useState<string[]>([]);
+	const [onlineCount, setOnlineCount] = useState<number>(1);
+	const [requiredVotes, setRequiredVotes] = useState<number>(0);
+	const [voteCounts, setVoteCounts] = useState<Record<string, number>>({});
+	const [votedTargets, setVotedTargets] = useState<Record<string, boolean>>({});
+	const [banAlert, setBanAlert] = useState<string | null>(null);
 	const { room } = useParams();
 	const location = useLocation();
 	const navigate = useNavigate();
@@ -534,7 +538,9 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 	const isNoticeRoom = room === NOTICE_ROOM_ID;
 	const isReadOnlyNotice = isNoticeRoom && !isAdmin;
 	const isPrivateRoom = Boolean(room && !room.startsWith("open-"));
-	const isRoomCreator = isPrivateRoom && (creatorId === user.id || isAdmin);
+	const isRoomCreator = (isPrivateRoom && creatorId === user.id) || isAdmin;
+	const isModerator = moderators.includes(user.id);
+	const isStaff = isRoomCreator || isModerator;
 
 	useEffect(() => {
 		const checkVersion = async () => {
@@ -608,6 +614,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		party: "chat",
 		room: room || "open-zatsudan-v2",
 		onOpen: () => {
+			socket.send(JSON.stringify({ type: "check_ban", userId: user.id }));
 			if (room) {
 				const isOpen = room.startsWith("open-");
 				const existing = rooms.find((r) => r.id === room);
@@ -635,8 +642,34 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		},
 		onMessage: async (evt) => {
 			const data = JSON.parse(evt.data as string);
-			if (data.type === "creator_info") {
-				setCreatorId(String(data.creatorId || ""));
+
+			if (data.type === "banned") {
+				setBanAlert(String(data.reason || "アクセスが制限されています"));
+				return;
+			}
+
+			if (data.type === "user_banned_event") {
+				if (data.targetId === user.id) {
+					setBanAlert(String(data.reason || "BANされました"));
+				} else {
+					setVoteCounts((prev) => ({ ...prev, [data.targetId]: 0 }));
+					setVotedTargets((prev) => ({ ...prev, [data.targetId]: false }));
+					alert(`⚖️ ユーザー @${data.targetId} がBANされました（${data.banCount}回目）`);
+				}
+				return;
+			}
+
+			if (data.type === "ban_vote_progress") {
+				setVoteCounts((prev) => ({ ...prev, [data.targetId]: Number(data.votes || 0) }));
+				if (typeof data.threshold === "number") setRequiredVotes(data.threshold);
+				return;
+			}
+
+			if (data.type === "room_state") {
+				if (typeof data.onlineCount === "number") setOnlineCount(data.onlineCount);
+				if (typeof data.requiredVotes === "number") setRequiredVotes(data.requiredVotes);
+				if (typeof data.creatorId === "string") setCreatorId(data.creatorId);
+				if (Array.isArray(data.moderators)) setModerators(data.moderators);
 				return;
 			}
 
@@ -677,6 +710,11 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 				const dec = await decryptMessageItem(data as RichChatMessage);
 				setMessages((prev) => prev.map((m) => (m.id === dec.id ? dec : m)));
 			} else if (data.type === "all") {
+				if (typeof data.onlineCount === "number") setOnlineCount(data.onlineCount);
+				if (typeof data.requiredVotes === "number") setRequiredVotes(data.requiredVotes);
+				if (typeof data.creatorId === "string") setCreatorId(data.creatorId);
+				if (Array.isArray(data.moderators)) setModerators(data.moderators);
+
 				const now = Date.now();
 				const list = ((data.messages || []) as RichChatMessage[]).filter(
 					(m) => !m.expiresAt || m.expiresAt > now,
@@ -707,6 +745,9 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		if (room) {
 			setMessages([]);
 			setCreatorId("");
+			setModerators([]);
+			setVoteCounts({});
+			setVotedTargets({});
 			setReplyingTo(null);
 			setOpenMenuId(null);
 			setMobileDrawerOpen(false);
@@ -730,7 +771,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		const el = listContainerRef.current;
 		if (el) el.scrollTop = el.scrollHeight;
 	}, [messages]);
-
 	const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
 		e.target.value = "";
@@ -803,6 +843,58 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		});
 		inputRef.current?.focus();
 	};
+
+	const handleDirectBan = (targetId: string) => {
+		setOpenMenuId(null);
+		if (!targetId || !isStaff) return;
+		if (!window.confirm(`@${targetId} を今すぐBANしますか？\n（1回目10分 / 2回目20分 / 3回目30分 / 4回目永久IP BAN）`)) return;
+		socket.send(
+			JSON.stringify({
+				type: "direct_ban",
+				userId: user.id,
+				targetId,
+				roomId: room || "open-zatsudan-v2",
+			}),
+		);
+	};
+
+	const handleVoteBan = (targetId: string) => {
+		setOpenMenuId(null);
+		if (!targetId || targetId === user.id || requiredVotes <= 0) return;
+		if (votedTargets[targetId]) {
+			alert("このユーザーにはすでにBAN投票済みです。");
+			return;
+		}
+		if (!window.confirm(`@${targetId} にBAN投票しますか？（現在 ${onlineCount}人接続中：${requiredVotes}票でBAN実行）`)) return;
+
+		setVotedTargets((prev) => ({ ...prev, [targetId]: true }));
+		socket.send(
+			JSON.stringify({
+				type: "vote_ban",
+				voterId: user.id,
+				targetId,
+				roomId: room || "open-zatsudan-v2",
+			}),
+		);
+	};
+
+	const handleToggleModerator = (targetId: string) => {
+		setOpenMenuId(null);
+		if (!targetId || !isRoomCreator) return;
+		const isAlreadyMod = moderators.includes(targetId);
+		const msg = isAlreadyMod
+			? `@${targetId} のモデレーター権限を解除しますか？`
+			: `@${targetId} にモデレーター権限を付与しますか？（いつでも他者をBANできるようになります）`;
+		if (!window.confirm(msg)) return;
+		socket.send(
+			JSON.stringify({
+				type: "toggle_moderator",
+				userId: user.id,
+				targetId,
+			}),
+		);
+	};
+
 	const handleStartDirectChat = (e: React.FormEvent) => {
 		e.preventDefault();
 		const target = targetUserId.trim();
@@ -834,7 +926,6 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		});
 		navigate(`/${newId}#k=${newKey}`);
 	};
-
 	const handleDeleteRoom = (e: React.MouseEvent, targetRoomId: string) => {
 		e.stopPropagation();
 		if (targetRoomId === NOTICE_ROOM_ID) return;
@@ -1005,6 +1096,29 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 		</div>
 	);
 
+	if (banAlert) {
+		return (
+			<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100dvh", backgroundColor: "#0f1115", color: "#ffffff", fontFamily: "sans-serif", padding: "20px" }}>
+				<div style={{ maxWidth: "400px", width: "100%", backgroundColor: "#181a20", border: "1px solid #6e2b35", borderRadius: "16px", padding: "24px", textAlign: "center" }}>
+					<div style={{ fontSize: "32px", marginBottom: "10px" }}>🚫</div>
+					<div style={{ fontWeight: "bold", fontSize: "18px", color: "#ff8a96", marginBottom: "10px" }}>
+						アクセスが制限されています
+					</div>
+					<div style={{ fontSize: "13px", color: "#d0d4dc", lineHeight: "1.6", marginBottom: "18px" }}>
+						{banAlert}
+					</div>
+					<button
+						type="button"
+						onClick={onLogout}
+						style={{ backgroundColor: "#ffffff", color: "#111111", border: "none", borderRadius: "8px", padding: "10px 16px", fontWeight: "bold", fontSize: "13px", cursor: "pointer" }}
+					>
+						ログイン画面へ戻る
+					</button>
+				</div>
+			</div>
+		);
+	}
+
 	return (
 		<div
 			onClick={() => setOpenMenuId(null)}
@@ -1048,8 +1162,14 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 								☰
 							</button>
 						)}
-						<div style={{ fontWeight: "bold", fontSize: isCompact ? "14px" : "15px", color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-							{isNoticeRoom ? displayRoomName : `🔐 ${displayRoomName}`}
+						<div style={{ minWidth: 0 }}>
+							<div style={{ fontWeight: "bold", fontSize: isCompact ? "14px" : "15px", color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+								{isNoticeRoom ? displayRoomName : `🔐 ${displayRoomName}`}
+							{!isNoticeRoom && (
+								<div style={{ fontSize: "10px", color: "#8e94a0" }}>
+									🟢 {onlineCount}人接続中 {requiredVotes > 0 ? `・投票BAN: ${requiredVotes}票` : "・作成者/MODのみBAN可"}
+								</div>
+							)}
 						</div>
 						{!isReadOnlyNotice && (
 							<button
@@ -1062,12 +1182,12 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						)}
 					</div>
 
-					<div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+					<div style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0 }}>
 						{isRoomCreator && (
 							<button
 								type="button"
 								onClick={handleClearAllMessages}
-								style={{ backgroundColor: "#3a1d22", color: "#ff8a96", border: "1px solid #6e2b35", borderRadius: "12px", padding: "5px 9px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", margin: 0, flexShrink: 0 }}
+								style={{ backgroundColor: "#3a1d22", color: "#ff8a96", border: "1px solid #6e2b35", borderRadius: "12px", padding: "5px 8px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", margin: 0, flexShrink: 0 }}
 							>
 								🗑️ 全消去
 							</button>
@@ -1088,11 +1208,25 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 						const isMenuOpen = openMenuId === message.id;
 						const readCount = (message.readBy || []).filter((id) => id !== user.id).length;
 
+						const msgAuthorMatch = message.user.match(/\(@([a-zA-Z0-9_-]+)\)$/);
+						const targetId = msgAuthorMatch ? msgAuthorMatch[1] : "";
+						const isTargetCreator = Boolean(targetId && (targetId === creatorId || ADMIN_USER_IDS.includes(targetId)));
+						const isTargetMod = Boolean(targetId && moderators.includes(targetId));
+						const isTargetProtected = isTargetCreator || isTargetMod;
+
+						const canBanTarget = !isMe && Boolean(targetId) && !isTargetProtected;
+						const canDirectBan = canBanTarget && isStaff;
+						const canVoteBan = canBanTarget && !isStaff && requiredVotes > 0;
+						const canToggleMod = !isMe && Boolean(targetId) && isRoomCreator && !isTargetCreator;
+						const currentVotes = targetId ? voteCounts[targetId] || 0 : 0;
+
 						return (
 							<div key={message.id} style={{ display: "flex", flexDirection: "column", alignItems: isMe ? "flex-end" : "flex-start" }}>
 								{!isMe && (
-									<div style={{ fontSize: "11px", color: "#9aa0ac", marginBottom: "4px", marginLeft: "4px" }}>
-										{message.user}
+									<div style={{ fontSize: "11px", color: "#9aa0ac", marginBottom: "4px", marginLeft: "4px", display: "flex", alignItems: "center", gap: "4px" }}>
+										<span>{message.user}</span>
+										{isTargetCreator && <span style={{ backgroundColor: "#ffffff", color: "#111111", fontSize: "9px", fontWeight: "bold", padding: "1px 5px", borderRadius: "4px" }}>作成者</span>}
+										{!isTargetCreator && isTargetMod && <span style={{ backgroundColor: "#353945", color: "#ffffff", fontSize: "9px", fontWeight: "bold", padding: "1px 5px", borderRadius: "4px" }}>MOD</span>}
 									</div>
 								)}
 								<div style={{ display: "flex", alignItems: "flex-end", gap: "6px", flexDirection: isMe ? "row-reverse" : "row", maxWidth: "88%" }}>
@@ -1156,7 +1290,7 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 													padding: "4px",
 													boxShadow: "0 6px 18px rgba(0,0,0,0.7)",
 													zIndex: 50,
-													minWidth: "115px",
+													minWidth: "165px",
 													display: "flex",
 													flexDirection: "column",
 													gap: "2px",
@@ -1169,13 +1303,40 @@ function MainLayout({ user, onLogout }: { user: UserAccount; onLogout: () => voi
 												>
 													↩ 返信する
 												</button>
-												{(isMe || isRoomCreator) && (
+												{(isMe || isStaff) && (
 													<button
 														type="button"
 														onClick={() => handleUnsendMessage(message.id)}
 														style={{ background: "none", border: "none", color: "#ff8a96", textAlign: "left", padding: "6px 10px", fontSize: "12px", borderRadius: "6px", cursor: "pointer", margin: 0, whiteSpace: "nowrap" }}
 													>
-														🗑️ 削除（取消）
+														🗑️ メッセージ削除
+													</button>
+												)}
+												{canToggleMod && (
+													<button
+														type="button"
+														onClick={() => handleToggleModerator(targetId)}
+														style={{ background: "none", border: "none", color: "#8be9fd", textAlign: "left", padding: "6px 10px", fontSize: "12px", borderRadius: "6px", cursor: "pointer", margin: 0, whiteSpace: "nowrap" }}
+													>
+														{isTargetMod ? "🛡️ モデレーター解除" : "🛡️ モデレーター任命"}
+													</button>
+												)}
+												{canDirectBan && (
+													<button
+														type="button"
+														onClick={() => handleDirectBan(targetId)}
+														style={{ background: "none", border: "none", color: "#ff5555", fontWeight: "bold", textAlign: "left", padding: "6px 10px", fontSize: "12px", borderRadius: "6px", cursor: "pointer", margin: 0, whiteSpace: "nowrap" }}
+													>
+														🔨 即時BAN実行
+													</button>
+												)}
+												{canVoteBan && (
+													<button
+														type="button"
+														onClick={() => handleVoteBan(targetId)}
+														style={{ background: "none", border: "none", color: "#ffb86c", textAlign: "left", padding: "6px 10px", fontSize: "12px", borderRadius: "6px", cursor: "pointer", margin: 0, whiteSpace: "nowrap" }}
+													>
+														🚫 BAN投票 ({currentVotes}/{requiredVotes})
 													</button>
 												)}
 											</div>
