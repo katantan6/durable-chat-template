@@ -584,7 +584,7 @@ export class Chat extends Server<AppEnv> {
 			return;
 		}
 
-		if (parsed.type === "auth") {
+				if (parsed.type === "auth") {
 			const reqId = String(parsed.reqId || "");
 			const action = parsed.action as "register" | "login";
 			const userId = String(parsed.id || "").trim();
@@ -603,17 +603,104 @@ export class Chat extends Server<AppEnv> {
 				}
 
 				const hashedPassword = await hashText(password, "_chat_salt_2026");
-				const existing = await this.env.DB.prepare(
-					`SELECT id, password, nickname FROM users WHERE id = ?`,
-				)
-					.bind(userId)
-					.first<{ id: string; password: string; nickname: string }>();
 
 				if (action === "register") {
-					if (existing) {
-						connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "そのIDはすでに使われています" }));
+					// 1. IDの形式チェック（半角英数字・_・- のみ、3〜20文字）
+					if (!/^[a-zA-Z0-9_-]{3,20}$/.test(userId)) {
+						connection.send(
+							JSON.stringify({
+								type: "auth_res",
+								reqId,
+								ok: false,
+								error: "IDは半角英数字（_ と - も可）の3〜20文字で入力してください",
+							}),
+						);
 						return;
 					}
+
+					// 2. 大文字・小文字を区別せず既存IDの重複を完全ブロック
+					const existingId = await this.env.DB.prepare(
+						`SELECT id FROM users WHERE LOWER(id) = LOWER(?)`,
+					)
+						.bind(userId)
+						.first<{ id: string }>();
+
+					if (existingId) {
+						connection.send(
+							JSON.stringify({
+								type: "auth_res",
+								reqId,
+								ok: false,
+								error: "そのIDはすでに使われています（大文字・小文字違いも含む）",
+							}),
+						);
+						return;
+					}
+
+					// 3. 表示名（ニックネーム）の重複・運営なりすまし防止
+					const lowerNick = nickname.toLowerCase();
+					const forbiddenWords = ["運営", "管理人", "管理者", "公式", "admin", "moderator", "official", "vaultbot"];
+					if (
+						userId.toLowerCase() !== "katantan" &&
+						forbiddenWords.some((w) => lowerNick.includes(w))
+					) {
+						connection.send(
+							JSON.stringify({
+								type: "auth_res",
+								reqId,
+								ok: false,
+								error: "「運営」「管理人」「公式」などの単語は表示名に使えません",
+							}),
+						);
+						return;
+					}
+
+					const existingNick = await this.env.DB.prepare(
+						`SELECT id FROM users WHERE LOWER(nickname) = LOWER(?)`,
+					)
+						.bind(nickname)
+						.first<{ id: string }>();
+
+					if (existingNick) {
+						connection.send(
+							JSON.stringify({
+								type: "auth_res",
+								reqId,
+								ok: false,
+								error: "その表示名はすでに他のユーザーに使われています",
+							}),
+						);
+						return;
+					}
+
+					await this.env.DB.prepare(`INSERT INTO users (id, password, nickname) VALUES (?, ?, ?)`)
+						.bind(userId, hashedPassword, nickname)
+						.run();
+					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: userId, nickname } }));
+					return;
+				}
+
+				if (action === "login") {
+					const existing = await this.env.DB.prepare(
+						`SELECT id, password, nickname FROM users WHERE id = ?`,
+					)
+						.bind(userId)
+						.first<{ id: string; password: string; nickname: string }>();
+
+					if (!existing || existing.password !== hashedPassword) {
+						connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "IDまたはパスワードが間違っています" }));
+						return;
+					}
+					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: existing.id, nickname: existing.nickname } }));
+					return;
+				}
+			} catch (e: unknown) {
+				const msg = e instanceof Error ? e.message : String(e);
+				connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: `DBエラー: ${msg}` }));
+			}
+			return;
+		}
+
 					await this.env.DB.prepare(`INSERT INTO users (id, password, nickname) VALUES (?, ?, ?)`)
 						.bind(userId, hashedPassword, nickname)
 						.run();
