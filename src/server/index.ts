@@ -32,7 +32,7 @@ function extractUserIdFromLabel(label: string): string {
 }
 
 function calcRequiredVotes(onlineCount: number): number {
-	if (onlineCount <= 7) return 0; // 7人以下は投票BANなし（作成者・モデレーターのみ）
+	if (onlineCount <= 7) return 0;
 	if (onlineCount === 8) return 4;
 	if (onlineCount === 9) return 5;
 	if (onlineCount === 10) return 6;
@@ -60,17 +60,37 @@ export class Chat extends Server<AppEnv> {
 		return Math.max(1, uniqueUsers.size + anonCount);
 	}
 
+	getRoomTitle(): string {
+		this.ctx.storage.sql.exec(
+			`CREATE TABLE IF NOT EXISTS room_meta (key TEXT PRIMARY KEY, val TEXT)`,
+		);
+		const row = this.ctx.storage.sql
+			.exec(`SELECT val FROM room_meta WHERE key = 'room_title'`)
+			.toArray()[0] as { val?: string } | undefined;
+		return row?.val || "";
+	}
+
+	saveRoomTitle(title: string) {
+		this.ctx.storage.sql.exec(
+			`INSERT INTO room_meta (key, val) VALUES ('room_title', ?) ON CONFLICT (key) DO UPDATE SET val = ?`,
+			title,
+			title,
+		);
+	}
+
 	broadcastRoomState() {
 		const onlineCount = this.getOnlineUniqueCount();
 		const requiredVotes = calcRequiredVotes(onlineCount);
 		const creatorId = this.getCreatorId();
 		const moderators = this.getModerators();
+		const roomTitle = this.getRoomTitle();
 		this.broadcastMessage({
 			type: "room_state",
 			onlineCount,
 			requiredVotes,
 			creatorId,
 			moderators,
+			roomTitle,
 		});
 	}
 
@@ -320,6 +340,7 @@ export class Chat extends Server<AppEnv> {
 				requiredVotes,
 				creatorId: this.getCreatorId(),
 				moderators: this.getModerators(),
+				roomTitle: this.getRoomTitle(),
 			}),
 		);
 		this.broadcastRoomState();
@@ -393,7 +414,25 @@ export class Chat extends Server<AppEnv> {
 			return;
 		}
 
-		// モデレーター任命・解除（部屋作成者または運営katantanのみ）
+		if (parsed.type === "rename_room") {
+			const requesterId = String(parsed.userId || "").trim();
+			const nextTitle = String(parsed.title || "").trim();
+			if (!requesterId || !nextTitle) return;
+
+			const creatorId = this.getCreatorId();
+			const mods = this.getModerators();
+			const isStaff =
+				requesterId === creatorId ||
+				requesterId === "katantan" ||
+				mods.includes(requesterId);
+
+			if (isStaff) {
+				this.saveRoomTitle(nextTitle);
+				this.broadcastRoomState();
+			}
+			return;
+		}
+
 		if (parsed.type === "toggle_moderator") {
 			const requesterId = String(parsed.userId || "").trim();
 			const targetId = String(parsed.targetId || "").trim();
@@ -410,7 +449,6 @@ export class Chat extends Server<AppEnv> {
 			return;
 		}
 
-		// 作成者・モデレーターによる即時BAN（権限持ち同士・作成者は不可）
 		if (parsed.type === "direct_ban") {
 			const requesterId = String(parsed.userId || "").trim();
 			const targetId = String(parsed.targetId || "").trim();
@@ -434,7 +472,6 @@ export class Chat extends Server<AppEnv> {
 			return;
 		}
 
-		// 人数連動型の投票BAN（10人→6票 / 9人→5票 / 8人→4票 / 7人以下→投票不可）
 		if (parsed.type === "vote_ban") {
 			const voterId = String(parsed.voterId || "").trim();
 			const targetId = String(parsed.targetId || "").trim();
@@ -500,156 +537,156 @@ export class Chat extends Server<AppEnv> {
 			const requesterId = String(parsed.userId || "").trim();
 			const creatorId = this.getCreatorId();
 			if (creatorId === requesterId || requesterId === "katantan") {
-			this.messages = [];
-			this.ctx.storage.sql.exec(`DELETE FROM messages`);
-			this.broadcastMessage({ type: "all", messages: [] });
-		}
-		return;
-	}
-
-	if (parsed.type === "mark_read") {
-		const readerId = String(parsed.readerId || "").trim();
-		const readerLabel = String(parsed.readerLabel || "").trim();
-		if (!readerId) return;
-
-		let changed = false;
-		const updatedPairs: Array<{ id: string; readBy: string[] }> = [];
-
-		this.messages = this.messages.map((m) => {
-			if (m.user === readerLabel) return m;
-			const current = Array.isArray(m.readBy) ? m.readBy : [];
-			if (!current.includes(readerId)) {
-				changed = true;
-				const next = [...current, readerId];
-				updatedPairs.push({ id: m.id, readBy: next });
-				this.ctx.storage.sql.exec(
-					`UPDATE messages SET read_by = ? WHERE id = ?`,
-					JSON.stringify(next),
-					m.id,
-				);
-				return { ...m, readBy: next };
+				this.messages = [];
+				this.ctx.storage.sql.exec(`DELETE FROM messages`);
+				this.broadcastMessage({ type: "all", messages: [] });
 			}
-			return m;
-		});
-
-		if (changed) {
-			this.broadcastMessage({ type: "read_update", updates: updatedPairs });
-		}
-		return;
-	}
-
-	if (parsed.type === "delete_msg") {
-		const targetId = String(parsed.id || "");
-		if (!targetId) return;
-		this.messages = this.messages.filter((m) => m.id !== targetId);
-		this.ctx.storage.sql.exec(`DELETE FROM messages WHERE id = ?`, targetId);
-		this.broadcastMessage({ type: "delete_msg", id: targetId });
-		return;
-	}
-
-	if (parsed.type === "auth") {
-		const reqId = String(parsed.reqId || "");
-		const action = parsed.action as "register" | "login";
-		const userId = String(parsed.id || "").trim();
-		const password = String(parsed.password || "").trim();
-		const nickname = String(parsed.nickname || "").trim() || userId;
-
-		try {
-			const banStatus = await this.checkBanStatus(userId, connIpHash);
-			if (banStatus.banned) {
-				connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: banStatus.reason }));
-				return;
-			}
-			if (!userId || !password) {
-				connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "IDとパスワードを入力してください" }));
-				return;
-			}
-
-			const hashedPassword = await hashText(password, "_chat_salt_2026");
-			const existing = await this.env.DB.prepare(
-				`SELECT id, password, nickname FROM users WHERE id = ?`,
-			)
-				.bind(userId)
-				.first<{ id: string; password: string; nickname: string }>();
-
-			if (action === "register") {
-				if (existing) {
-					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "そのIDはすでに使われています" }));
-					return;
-				}
-				await this.env.DB.prepare(`INSERT INTO users (id, password, nickname) VALUES (?, ?, ?)`)
-					.bind(userId, hashedPassword, nickname)
-					.run();
-				connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: userId, nickname } }));
-				return;
-			}
-
-			if (action === "login") {
-				if (!existing || existing.password !== hashedPassword) {
-					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "IDまたはパスワードが間違っています" }));
-					return;
-				}
-				connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: existing.id, nickname: existing.nickname } }));
-				return;
-			}
-		} catch (e: unknown) {
-			const msg = e instanceof Error ? e.message : String(e);
-			connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: `DBエラー: ${msg}` }));
-		}
-		return;
-	}
-
-	if (parsed.type === "sync_rooms") {
-		const userId = String(parsed.userId || "");
-		try {
-			if (!this.env.DB || !userId) return;
-
-			if (parsed.action === "add") {
-				await this.env.DB.prepare(
-					`INSERT INTO user_rooms (user_id, room_id, room_title, room_type, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (user_id, room_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP`,
-				)
-					.bind(userId, parsed.roomId, parsed.title, parsed.roomType)
-					.run();
-			} else if (parsed.action === "rename") {
-				await this.env.DB.prepare(
-					`INSERT INTO user_rooms (user_id, room_id, room_title, room_type, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (user_id, room_id) DO UPDATE SET room_title = ?, updated_at = CURRENT_TIMESTAMP`,
-				)
-					.bind(userId, parsed.roomId, parsed.title, parsed.roomType, parsed.title)
-					.run();
-			} else if (parsed.action === "delete") {
-				await this.env.DB.prepare(`DELETE FROM user_rooms WHERE user_id = ? AND room_id = ?`)
-					.bind(userId, parsed.roomId)
-					.run();
-			}
-
-			const { results } = await this.env.DB.prepare(
-				`SELECT room_id as id, room_title as title, room_type as type FROM user_rooms WHERE user_id = ? ORDER BY updated_at DESC`,
-			)
-				.bind(userId)
-				.all();
-
-			connection.send(JSON.stringify({ type: "rooms_res", rooms: results || [] }));
-		} catch {}
-		return;
-	}
-
-	if (parsed.type === "add") {
-		const senderId = extractUserIdFromLabel(String(parsed.user || ""));
-		const banStatus = await this.checkBanStatus(senderId, connIpHash);
-		if (banStatus.banned) {
-			connection.send(JSON.stringify({ type: "banned", reason: banStatus.reason, until: banStatus.until }));
 			return;
 		}
-	}
 
-	this.broadcastMessage(parsed);
-	if (parsed.type === "add" || parsed.type === "update") {
-		this.saveMessage(parsed as unknown as RichChatMessage);
+		if (parsed.type === "mark_read") {
+			const readerId = String(parsed.readerId || "").trim();
+			const readerLabel = String(parsed.readerLabel || "").trim();
+			if (!readerId) return;
+
+			let changed = false;
+			const updatedPairs: Array<{ id: string; readBy: string[] }> = [];
+
+			this.messages = this.messages.map((m) => {
+				if (m.user === readerLabel) return m;
+				const current = Array.isArray(m.readBy) ? m.readBy : [];
+				if (!current.includes(readerId)) {
+					changed = true;
+					const next = [...current, readerId];
+					updatedPairs.push({ id: m.id, readBy: next });
+					this.ctx.storage.sql.exec(
+						`UPDATE messages SET read_by = ? WHERE id = ?`,
+						JSON.stringify(next),
+						m.id,
+					);
+					return { ...m, readBy: next };
+				}
+				return m;
+			});
+
+			if (changed) {
+				this.broadcastMessage({ type: "read_update", updates: updatedPairs });
+			}
+			return;
+		}
+
+		if (parsed.type === "delete_msg") {
+			const targetId = String(parsed.id || "");
+			if (!targetId) return;
+			this.messages = this.messages.filter((m) => m.id !== targetId);
+			this.ctx.storage.sql.exec(`DELETE FROM messages WHERE id = ?`, targetId);
+			this.broadcastMessage({ type: "delete_msg", id: targetId });
+			return;
+		}
+
+		if (parsed.type === "auth") {
+			const reqId = String(parsed.reqId || "");
+			const action = parsed.action as "register" | "login";
+			const userId = String(parsed.id || "").trim();
+			const password = String(parsed.password || "").trim();
+			const nickname = String(parsed.nickname || "").trim() || userId;
+
+			try {
+				const banStatus = await this.checkBanStatus(userId, connIpHash);
+				if (banStatus.banned) {
+					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: banStatus.reason }));
+					return;
+				}
+				if (!userId || !password) {
+					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "IDとパスワードを入力してください" }));
+					return;
+				}
+
+				const hashedPassword = await hashText(password, "_chat_salt_2026");
+				const existing = await this.env.DB.prepare(
+					`SELECT id, password, nickname FROM users WHERE id = ?`,
+				)
+					.bind(userId)
+					.first<{ id: string; password: string; nickname: string }>();
+
+				if (action === "register") {
+					if (existing) {
+						connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "そのIDはすでに使われています" }));
+						return;
+					}
+					await this.env.DB.prepare(`INSERT INTO users (id, password, nickname) VALUES (?, ?, ?)`)
+						.bind(userId, hashedPassword, nickname)
+						.run();
+					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: userId, nickname } }));
+					return;
+				}
+
+				if (action === "login") {
+					if (!existing || existing.password !== hashedPassword) {
+						connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "IDまたはパスワードが間違っています" }));
+						return;
+					}
+					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: existing.id, nickname: existing.nickname } }));
+					return;
+				}
+			} catch (e: unknown) {
+				const msg = e instanceof Error ? e.message : String(e);
+				connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: `DBエラー: ${msg}` }));
+			}
+			return;
+		}
+
+		if (parsed.type === "sync_rooms") {
+			const userId = String(parsed.userId || "");
+			try {
+				if (!this.env.DB || !userId) return;
+
+				if (parsed.action === "add") {
+					await this.env.DB.prepare(
+						`INSERT INTO user_rooms (user_id, room_id, room_title, room_type, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (user_id, room_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP`,
+					)
+						.bind(userId, parsed.roomId, parsed.title, parsed.roomType)
+						.run();
+				} else if (parsed.action === "rename") {
+					await this.env.DB.prepare(
+						`INSERT INTO user_rooms (user_id, room_id, room_title, room_type, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT (user_id, room_id) DO UPDATE SET room_title = ?, updated_at = CURRENT_TIMESTAMP`,
+					)
+						.bind(userId, parsed.roomId, parsed.title, parsed.roomType, parsed.title)
+						.run();
+				} else if (parsed.action === "delete") {
+					await this.env.DB.prepare(`DELETE FROM user_rooms WHERE user_id = ? AND room_id = ?`)
+						.bind(userId, parsed.roomId)
+						.run();
+				}
+
+				const { results } = await this.env.DB.prepare(
+					`SELECT room_id as id, room_title as title, room_type as type FROM user_rooms WHERE user_id = ? ORDER BY updated_at DESC`,
+				)
+					.bind(userId)
+					.all();
+
+				connection.send(JSON.stringify({ type: "rooms_res", rooms: results || [] }));
+			} catch {}
+			return;
+		}
+
+		if (parsed.type === "add") {
+			const senderId = extractUserIdFromLabel(String(parsed.user || ""));
+			const banStatus = await this.checkBanStatus(senderId, connIpHash);
+			if (banStatus.banned) {
+				connection.send(JSON.stringify({ type: "banned", reason: banStatus.reason, until: banStatus.until }));
+				return;
+			}
+		}
+
+		this.broadcastMessage(parsed);
+		if (parsed.type === "add" || parsed.type === "update") {
+			this.saveMessage(parsed as unknown as RichChatMessage);
+		}
 	}
 }
-}
 
-const CURRENT_APP_VERSION = "2026.12.30-v5";
+const CURRENT_APP_VERSION = "2026.12.30-v6";
 
 export default {
 	async fetch(request: Request, env: AppEnv): Promise<Response> {
