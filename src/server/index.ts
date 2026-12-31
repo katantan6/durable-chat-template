@@ -60,6 +60,16 @@ export class Chat extends Server<AppEnv> {
 		return Math.max(1, uniqueUsers.size + anonCount);
 	}
 
+	getCreatorId(): string {
+		this.ctx.storage.sql.exec(
+			`CREATE TABLE IF NOT EXISTS room_meta (key TEXT PRIMARY KEY, val TEXT)`,
+		);
+		const row = this.ctx.storage.sql
+			.exec(`SELECT val FROM room_meta WHERE key = 'creator_id'`)
+			.toArray()[0] as { val?: string } | undefined;
+		return row?.val || "";
+	}
+
 	getRoomTitle(): string {
 		this.ctx.storage.sql.exec(
 			`CREATE TABLE IF NOT EXISTS room_meta (key TEXT PRIMARY KEY, val TEXT)`,
@@ -76,32 +86,6 @@ export class Chat extends Server<AppEnv> {
 			title,
 			title,
 		);
-	}
-
-	broadcastRoomState() {
-		const onlineCount = this.getOnlineUniqueCount();
-		const requiredVotes = calcRequiredVotes(onlineCount);
-		const creatorId = this.getCreatorId();
-		const moderators = this.getModerators();
-		const roomTitle = this.getRoomTitle();
-		this.broadcastMessage({
-			type: "room_state",
-			onlineCount,
-			requiredVotes,
-			creatorId,
-			moderators,
-			roomTitle,
-		});
-	}
-
-	getCreatorId(): string {
-		this.ctx.storage.sql.exec(
-			`CREATE TABLE IF NOT EXISTS room_meta (key TEXT PRIMARY KEY, val TEXT)`,
-		);
-		const row = this.ctx.storage.sql
-			.exec(`SELECT val FROM room_meta WHERE key = 'creator_id'`)
-			.toArray()[0] as { val?: string } | undefined;
-		return row?.val || "";
 	}
 
 	getModerators(): string[] {
@@ -127,6 +111,22 @@ export class Chat extends Server<AppEnv> {
 			JSON.stringify(unique),
 			JSON.stringify(unique),
 		);
+	}
+
+	broadcastRoomState() {
+		const onlineCount = this.getOnlineUniqueCount();
+		const requiredVotes = calcRequiredVotes(onlineCount);
+		const creatorId = this.getCreatorId();
+		const moderators = this.getModerators();
+		const roomTitle = this.getRoomTitle();
+		this.broadcastMessage({
+			type: "room_state",
+			onlineCount,
+			requiredVotes,
+			creatorId,
+			moderators,
+			roomTitle,
+		});
 	}
 
 	async ensureBanTables() {
@@ -698,93 +698,6 @@ export class Chat extends Server<AppEnv> {
 			return;
 		}
 
-
-					// 3. 表示名（ニックネーム）の重複・運営なりすまし防止
-					const lowerNick = nickname.toLowerCase();
-					const forbiddenWords = ["運営", "管理人", "管理者", "公式", "admin", "moderator", "official", "vaultbot"];
-					if (
-						userId.toLowerCase() !== "katantan" &&
-						forbiddenWords.some((w) => lowerNick.includes(w))
-					) {
-						connection.send(
-							JSON.stringify({
-								type: "auth_res",
-								reqId,
-								ok: false,
-								error: "「運営」「管理人」「公式」などの単語は表示名に使えません",
-							}),
-						);
-						return;
-					}
-
-					const existingNick = await this.env.DB.prepare(
-						`SELECT id FROM users WHERE LOWER(nickname) = LOWER(?)`,
-					)
-						.bind(nickname)
-						.first<{ id: string }>();
-
-					if (existingNick) {
-						connection.send(
-							JSON.stringify({
-								type: "auth_res",
-								reqId,
-								ok: false,
-								error: "その表示名はすでに他のユーザーに使われています",
-							}),
-						);
-						return;
-					}
-
-					await this.env.DB.prepare(`INSERT INTO users (id, password, nickname) VALUES (?, ?, ?)`)
-						.bind(userId, hashedPassword, nickname)
-						.run();
-					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: userId, nickname } }));
-					return;
-				}
-
-				if (action === "login") {
-					const existing = await this.env.DB.prepare(
-						`SELECT id, password, nickname FROM users WHERE id = ?`,
-					)
-						.bind(userId)
-						.first<{ id: string; password: string; nickname: string }>();
-
-					if (!existing || existing.password !== hashedPassword) {
-						connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "IDまたはパスワードが間違っています" }));
-						return;
-					}
-					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: existing.id, nickname: existing.nickname } }));
-					return;
-				}
-			} catch (e: unknown) {
-				const msg = e instanceof Error ? e.message : String(e);
-				connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: `DBエラー: ${msg}` }));
-			}
-			return;
-		}
-
-					await this.env.DB.prepare(`INSERT INTO users (id, password, nickname) VALUES (?, ?, ?)`)
-						.bind(userId, hashedPassword, nickname)
-						.run();
-					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: userId, nickname } }));
-					return;
-				}
-
-				if (action === "login") {
-					if (!existing || existing.password !== hashedPassword) {
-						connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: "IDまたはパスワードが間違っています" }));
-						return;
-					}
-					connection.send(JSON.stringify({ type: "auth_res", reqId, ok: true, user: { id: existing.id, nickname: existing.nickname } }));
-					return;
-				}
-			} catch (e: unknown) {
-				const msg = e instanceof Error ? e.message : String(e);
-				connection.send(JSON.stringify({ type: "auth_res", reqId, ok: false, error: `DBエラー: ${msg}` }));
-			}
-			return;
-		}
-
 		if (parsed.type === "sync_rooms") {
 			const userId = String(parsed.userId || "");
 			try {
@@ -835,7 +748,7 @@ export class Chat extends Server<AppEnv> {
 	}
 }
 
-const CURRENT_APP_VERSION = "2026.12.30-v6";
+const CURRENT_APP_VERSION = "2026.12.30-v7";
 
 export default {
 	async fetch(request: Request, env: AppEnv): Promise<Response> {
