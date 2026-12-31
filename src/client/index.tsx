@@ -26,7 +26,7 @@ type UserAccount = { id: string; nickname: string };
 type RoomItem = { id: string; title: string; type: "open" | "private"; key?: string };
 
 const TERMS_VERSION = "v1_2026";
-const APP_VERSION = "2026.12.30-v6";
+const APP_VERSION = "2026.12.30-v7";
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const NOTICE_ROOM_ID = "open-notice-official";
 const ADMIN_USER_IDS = ["katantan"];
